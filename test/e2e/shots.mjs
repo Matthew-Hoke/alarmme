@@ -44,7 +44,13 @@ await js(`(() => {
       { name: 'Lab', days: [5], time: '08:00' } ],
     days: [{ mode: 'off', time: '07:00' }, { mode: 'auto', time: '07:00' }, { mode: 'auto', time: '07:00' }, { mode: 'auto', time: '07:00' },
       { mode: 'auto', time: '07:00' }, { mode: 'auto', time: '07:00' }, { mode: 'manual', time: '10:00' }] } }));
-  localStorage.setItem('alarmme.log', JSON.stringify([{ t: Date.now() - 864e5, key: k(-1), secs: 70, first: true }, { t: Date.now() - 2 * 864e5, key: k(-2), secs: 95, first: true }]));
+  const at = (n, h, m) => { const d = new Date(); d.setDate(d.getDate() + n); d.setHours(h, m, 0, 0); return d.getTime(); };
+  localStorage.setItem('alarmme.log', JSON.stringify([
+    { t: at(-1, 7, 31), key: k(-1), at: at(-1, 7, 30), secs: 70, first: true },
+    { t: at(-2, 9, 2), key: k(-2), at: at(-2, 9, 0), secs: 95, first: true },
+    { t: at(-3, 7, 41), key: k(-3), at: at(-3, 7, 30), secs: 260, first: false },
+    { t: at(-4, 22, 15), key: k(-4), at: null, secs: 21, first: false, practice: true },
+    { t: at(-5, 6, 34), key: k(-5), at: at(-5, 6, 30), secs: 240, first: false, sos: true } ]));
 })()`);
 await send('Page.reload'); await sleep(1500);
 const tab = async (t) => { await js(`document.querySelector('#tabbar [data-tab="${t}"]').click()`); };

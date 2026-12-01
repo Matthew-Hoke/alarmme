@@ -19,7 +19,7 @@
 
 <main id="setup" class="screen">
 
-  <!-- TODAY: lock-screen status, the next alarm, that day's classes, streak, lock in. One screen. -->
+  <!-- TODAY: set the next alarm, a small 7-day schedule (opens Week), recent alarms. One screen. -->
   <section id="tab-today" class="tabpanel">
     <div class="previewTag">Preview · not the live alarm</div>
     <header class="top">
@@ -33,19 +33,23 @@
       <div class="kicker">Next alarm</div>
       <label class="bigTime" for="onceTime">
         <span id="nextTime">--:--</span>
-        <input id="onceTime" type="time" aria-label="Change just this alarm">
+        <span class="editTime" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4"/></svg></span>
+        <input id="onceTime" type="time" aria-label="Set the next alarm">
       </label>
       <div class="nextInfo"><span id="nextInfo"></span> <button id="onceUndo" type="button" class="linkBtn hidden">Undo</button></div>
     </div>
-    <button id="dayCard" type="button" class="dayCard">
-      <span id="dayLabel" class="kicker lime">Classes</span>
-      <span id="dayClasses" class="classList"></span>
+    <button id="weekCard" type="button" class="weekCard" aria-label="Open the weekly schedule">
+      <span class="weekHead">
+        <span class="kicker lime">Next 7 days</span>
+        <span id="weekCardNote" class="weekNote"></span>
+        <svg class="expand" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/></svg>
+      </span>
+      <span id="weekStrip" class="weekStrip"></span>
     </button>
-    <div class="tiles">
-      <div class="tile"><span class="tileLabel">First-alarm streak</span><span id="tileStreak" class="tileValue">0 days</span></div>
-      <div class="tile"><span id="tileSemesterLabel" class="tileLabel">Semester</span><span id="tileSemester" class="tileValue">–</span></div>
-    </div>
-    <button id="arm" class="lockIn">Lock in for tonight</button>
+    <section class="recentCard">
+      <header class="recentHead"><span class="kicker">Recent alarms</span><span id="streakNote" class="streakNote"></span></header>
+      <div id="recentList" class="recentList"></div>
+    </section>
   </section>
 
   <!-- WEEK: the 7-day schedule, worked out from your classes -->
@@ -124,7 +128,8 @@
     </section>
     <section class="card">
       <h2>Or keep alarmMe open</h2>
-      <p class="note">Tap <b>Lock in for tonight</b> on Today and leave the phone on, plugged in, with alarmMe on screen. It rings by itself at the next alarm, with no Shortcut needed.</p>
+      <p class="note">Plug the phone in, turn the volume up with the side buttons, and tap below. Leave alarmMe on screen: it rings by itself at the next alarm, with no Shortcut needed.</p>
+      <button id="arm" type="button" class="ghost">Lock in for tonight</button>
     </section>
     <button id="wipe" class="hold wipe"><span class="fill"></span><span class="label">Hold 3 seconds to delete all alarmMe data</span></button>
     <p id="wipeNote" class="note"></p>
@@ -210,6 +215,7 @@
     <div id="armedInfo" class="armedInfo"></div>
     <div id="armedClass" class="armedClass hidden"></div>
     <div id="armedWarn" class="armedWarn hidden"></div>
+    <div class="armedHint">Keep the volume up: alarmMe rings at the media volume, not the ringer volume.</div>
   </div>
   <button id="disarm" class="hold"><span class="fill"></span><span class="label">Hold to cancel the alarm</span></button>
 </main>

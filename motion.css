@@ -4,21 +4,21 @@
 :root { --spring: cubic-bezier(.34, 1.56, .64, 1); --out: cubic-bezier(.22, 1, .36, 1); }
 
 /* ---------------------------------------------------------------- press feedback */
-.big, .ghost, .lockIn, .ringBtn, .copy, .chipBtn, .seg button, .dayPick button, .classRow, .tabbar button,
-.chipDel, .statusChip, .dayCard, .sheetClose, .toggle {
+.big, .ghost, .ringBtn, .copy, .chipBtn, .seg button, .dayPick button, .classRow, .tabbar button,
+.chipDel, .statusChip, .weekCard, .sheetClose, .toggle {
   position: relative; overflow: hidden; isolation: isolate;
   transition: transform .26s var(--spring), background-color .22s var(--out), color .22s var(--out),
     border-color .22s var(--out), box-shadow .3s var(--out);
 }
-.big:active, .ghost:active, .lockIn:active, .ringBtn:active, .copy:active, .chipBtn:active, .seg button:active,
-.dayPick button:active, .classRow:active, .chipDel:active, .statusChip:active, .dayCard:active, .sheetClose:active { transform: scale(.96); }
+.big:active, .ghost:active, .ringBtn:active, .copy:active, .chipBtn:active, .seg button:active,
+.dayPick button:active, .classRow:active, .chipDel:active, .statusChip:active, .weekCard:active, .sheetClose:active { transform: scale(.96); }
 .tabbar button:active svg { transform: scale(.86); }
 .ripple { position: absolute; border-radius: 50%; pointer-events: none; z-index: -1; transform: scale(0); background: #34363c; animation: ripple .6s var(--out) forwards; }
-.big .ripple, .lockIn .ripple, .copy .ripple, .seg button.on .ripple, .dayPick button.on .ripple, .ringBtn .ripple { background: #f0ffb0; }
+.big .ripple, .copy .ripple, .seg button.on .ripple, .dayPick button.on .ripple, .ringBtn .ripple { background: #f0ffb0; }
 @keyframes ripple { 70% { opacity: 1; } to { transform: scale(2.4); opacity: 0; } }
 
 /* the main lime button has a slow sheen so it reads as "the" button */
-.lockIn, #openLock.big {
+#openLock.big {
   background: linear-gradient(100deg, #d6f74a 0%, #d6f74a 40%, #efff9c 50%, #d6f74a 60%, #d6f74a 100%);
   background-size: 260% 100%; animation: sheen 4.5s var(--out) infinite;
 }

@@ -134,6 +134,21 @@ try {
   check('Calc II day: 90 min before 9:00', await weekInput(row(other)), '07:30');
   check('Biology day: 90 min before 7:30', await weekInput(row(bio)), '06:00');
   ok('worked out automatically', (await js(`document.querySelectorAll('#weekRows .daySub')[${row(other)}].textContent`)).includes('AUTO'));
+  // Picking the first number of a time used to save and redraw at once, closing the field mid-edit.
+  const [kept, notYet, savedOnLeave] = await js(`(() => {
+    const inp = document.querySelectorAll('#weekRows input')[${row(other)}];
+    inp.focus(); inp.value = '06:15';
+    inp.dispatchEvent(new Event('input', { bubbles: true })); inp.dispatchEvent(new Event('change', { bubbles: true }));
+    const kept = document.querySelectorAll('#weekRows input')[${row(other)}] === inp && document.activeElement === inp;
+    const notYet = document.querySelectorAll('#weekRows .daySub')[${row(other)}].textContent.includes('AUTO');
+    inp.blur();
+    return [kept, notYet, document.querySelectorAll('#weekRows .daySub')[${row(other)}].textContent.includes('BY HAND')];
+  })()`);
+  ok('setting a time keeps the field open until you leave it', kept && notYet);
+  ok('the time saves when you leave the field', savedOnLeave);
+  check('saved time', await weekInput(row(other)), '06:15');
+  await click('#resetWeek');
+  check('back to class times', await weekInput(row(other)), '07:30');
   await js(`(() => { const s = document.getElementById('ready'); s.value = '60'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
   check('1 hour before: 8:00', await weekInput(row(other)), '08:00');
   check('7 alarms a week', await text('weekSummary'), '7 alarms a week');
@@ -159,8 +174,24 @@ try {
 
   await tabTo('today');
   ok('Today shows the next alarm', /\d/.test(await text('nextTime')));
-  ok('Today lists the classes', (await text('dayClasses')).includes('Calc II'));
-  ok('semester tile', /^Week \d+$/.test(await text('tileSemester')) && (await text('tileSemesterLabel')) === 'Semester · 16 weeks', await text('tileSemester'));
+  ok('no Lock in button on Today', !(await js(`!!document.querySelector('#tab-today #arm, #tab-today .lockIn')`)));
+  ok('Lock in for tonight is in Settings', await js(`!!document.querySelector('#tab-settings #arm')`));
+  check('small schedule: the next 7 days', await js(`document.querySelectorAll('#weekStrip .stripDay').length`), 7);
+  check('the next alarm is lit in it', await js(`document.querySelectorAll('#weekStrip .stripDay.next').length`), 1);
+  ok('it shows the semester week', /^Week \d+ of 16$/.test(await text('weekCardNote')), await text('weekCardNote'));
+  ok('no recent alarms yet', (await text('recentList')).startsWith('Nothing yet'));
+  await click('#weekCard');
+  ok('tapping the schedule opens Week', await js(visible('tab-week')));
+  await tabTo('today');
+  const onceKept = await js(`(() => {
+    const inp = document.getElementById('onceTime'), before = document.getElementById('nextTime').textContent;
+    inp.focus(); inp.value = '05:40'; inp.dispatchEvent(new Event('change', { bubbles: true }));
+    const same = document.getElementById('nextTime').textContent === before;
+    inp.blur();
+    return same && /5:40/.test(document.getElementById('nextTime').textContent);
+  })()`);
+  ok('next alarm: saves when the time wheel closes, not on the first number', onceKept);
+  await click('#onceUndo');
 
   // ---- 2. Try it now
   await tabTo('settings');
@@ -169,9 +200,15 @@ try {
   await until(visible('ringing'), 15000, 'the alarm');
   ok('rings after about 10 s', true);
   ok('shows today\'s first class', (await text('ringClassText')).startsWith('Calc II'), await text('ringClassText'));
-  await until(`document.getElementById('caption').textContent.length > 0`, 8000, 'a spoken line');
+  check('the alarm is playing', await js(`!document.getElementById('player').paused`), true);
+  ok('the tune loops', await js(`document.getElementById('player').loop && document.getElementById('player').src.startsWith('blob:')`));
+  await until(`document.getElementById('caption').textContent.length > 0`, 16000, 'a spoken line');
+  const at = await js(`document.getElementById('player').currentTime`);
   ok('says something plain', /Good morning, Alex|time to get up|first class/i.test(await text('caption')), await text('caption'));
-  check('siren is playing', await js(`!document.getElementById('player').paused`), true);
+  ok('the voice talks in the gap after the tune, not over it', at > 8.4 && at < 13.1, `at ${at.toFixed(2)} s`);
+  await until(`document.body.dataset.level === '1'`, 9000, 'the alarm to get louder');
+  const top = await js(`document.getElementById('player').currentTime`);
+  ok('it gets louder at the end of a loop, starting the louder tune from the top', top < 1.5, `at ${top.toFixed(2)} s`);
   ok('emergency stop on the ringing screen', await js(visible('sosRing')));
   await click('#imup');
   await until(visible('confirm'), 3000, 'the type check');
@@ -185,10 +222,11 @@ try {
   check('siren stopped', await js(`document.getElementById('player').paused`), true);
   ok('today\'s classes on the done screen', (await text('doneClasses')).includes('Calc II'));
   await click('#back');
+  check('the test shows in Recent alarms', await js(`document.querySelector('#recentList .recentRow .tag').textContent`), 'Test');
 
   // ---- 3. offline
   await js(`navigator.serviceWorker.ready.then(() => true)`);
-  await until(`caches.keys().then((k) => k.includes('alarmme-shell-v2'))`, 10000, 'the offline cache');
+  await until(`caches.keys().then((k) => k.includes('alarmme-shell-v3'))`, 10000, 'the offline cache');
   await new Promise((r) => server.close(r));
   server.closeAllConnections?.();
   errors.length = 0;
@@ -196,7 +234,7 @@ try {
   await sleep(500);
   await until(`document.readyState === 'complete' && document.getElementById('nextTime') && /\\d/.test(document.getElementById('nextTime').textContent)`, 15000, 'the app offline');
   ok('starts with the server off', true);
-  ok('classes kept offline', (await text('dayClasses')).includes('Calc II'));
+  ok('schedule kept offline', /\d/.test(await text('weekStrip')) && (await text('nextInfo')).includes('Calc II'), await text('nextInfo'));
   ok('no script errors offline', !errors.length, errors.join(' | '));
 
   // ---- 4. wake link, offline
@@ -214,12 +252,14 @@ try {
   await page.send('Page.navigate', { url: link });
   await until(visible('ringing'), 10000, 'the wake link to ring');
   ok('wake link rings on a class day', true);
-  await until(`document.getElementById('caption').textContent.length > 0`, 8000, 'a spoken line after the wake link');
+  await until(`document.getElementById('caption').textContent.length > 0`, 16000, 'a spoken line after the wake link');
   await click('#imup');
   await until(visible('confirm'), 3000, 'the type check');
   await type('typeInput', 'I am up for Calc II');
   await until(visible('done'), 3000, 'the done screen');
   ok('a real morning is scored', /^Up/.test(await text('badge')), await text('badge'));
+  await click('#back');
+  ok('the morning shows in Recent alarms', ['First alarm ✓', 'Late'].includes(await js(`document.querySelector('#recentList .recentRow .tag').textContent`)));
   ok('no script errors on the wake link', !errors.length, errors.join(' | '));
   await page.send('Page.navigate', { url: link });
   await until(visible('done'), 10000, 'the already-up screen');
