@@ -1,0 +1,71 @@
+// Run: node test/e2e/shots.mjs
+// Screenshots of every alarmMe screen at iPhone size (390 x 844), with a sample semester, saved to
+// test/e2e/.shots/ (git-ignored). For looking at the design, not a pass/fail test.
+import { spawn } from 'node:child_process';
+import { existsSync, readFileSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { serve } from './serve.mjs';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const PROFILE = join(HERE, '.edge-profile'), OUT = join(HERE, '.shots');
+const EDGE = ['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Microsoft/Edge/Application/msedge.exe'].find((p) => existsSync(p));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const server = await serve(0);
+const BASE = `http://127.0.0.1:${server.address().port}/`;
+rmSync(PROFILE, { recursive: true, force: true }); mkdirSync(PROFILE, { recursive: true }); mkdirSync(OUT, { recursive: true });
+const edge = spawn(EDGE, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${PROFILE}`, '--no-first-run', '--mute-audio',
+  '--autoplay-policy=no-user-gesture-required', '--hide-scrollbars', BASE], { stdio: 'ignore' });
+let port = 0;
+for (let i = 0; i < 100 && !port; i++) { await sleep(100); try { port = Number(readFileSync(join(PROFILE, 'DevToolsActivePort'), 'utf8').split('\n')[0]); } catch {} }
+let target;
+for (let i = 0; i < 50 && !target; i++) { await sleep(100); try { target = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((t) => t.type === 'page'); } catch {} }
+const ws = new WebSocket(target.webSocketDebuggerUrl);
+await new Promise((r) => { ws.onopen = r; });
+let id = 0; const waiting = new Map();
+ws.onmessage = (m) => { const msg = JSON.parse(m.data); if (msg.id && waiting.has(msg.id)) { waiting.get(msg.id)(msg.result); waiting.delete(msg.id); } };
+const send = (method, params = {}) => new Promise((r) => { const i = ++id; waiting.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
+const js = async (expression) => (await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })).result?.value;
+const shot = async (name) => { await sleep(350); const r = await send('Page.captureScreenshot', { format: 'png' }); writeFileSync(join(OUT, `${name}.png`), Buffer.from(r.data, 'base64')); console.log(`saved ${name}.png`); };
+
+await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+await sleep(800);
+// A sample spring semester that's under way.
+await js(`(() => {
+  const k = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+  localStorage.setItem('alarmme.v1', JSON.stringify({ name: 'Alex', editedAt: Date.now(), sem: { start: k(-17), end: k(95), ready: 90,
+    breaks: [{ from: k(40), to: k(44) }],
+    classes: [
+      { name: 'Calc II', days: [1, 3, 5], time: '09:00', place: 'Math 204' },
+      { name: 'Chemistry', days: [1, 3], time: '11:00', place: 'Sci 112' },
+      { name: 'Biology', days: [2, 4], time: '10:30', place: 'Sci 3' },
+      { name: 'World History', days: [2, 4], time: '13:30', place: 'Hum 220' },
+      { name: 'Lab', days: [5], time: '08:00' } ],
+    days: [{ mode: 'off', time: '07:00' }, { mode: 'auto', time: '07:00' }, { mode: 'auto', time: '07:00' }, { mode: 'auto', time: '07:00' },
+      { mode: 'auto', time: '07:00' }, { mode: 'auto', time: '07:00' }, { mode: 'manual', time: '10:00' }] } }));
+  localStorage.setItem('alarmme.log', JSON.stringify([{ t: Date.now() - 864e5, key: k(-1), secs: 70, first: true }, { t: Date.now() - 2 * 864e5, key: k(-2), secs: 95, first: true }]));
+})()`);
+await send('Page.reload'); await sleep(1500);
+const tab = async (t) => { await js(`document.querySelector('#tabbar [data-tab="${t}"]').click()`); };
+await shot('1-today');
+await tab('week'); await shot('2-week');
+await tab('classes'); await shot('3-classes');
+await js(`document.getElementById('addClass').click()`); await sleep(700); await shot('3b-class-sheet');
+await js(`document.querySelector('#classSheet .sheetClose').click()`); await sleep(600);
+await tab('settings'); await shot('4-settings');
+await js(`document.getElementById('openLock').click()`); await sleep(700); await shot('4b-lock-sheet');
+await js(`document.getElementById('clockDone').click()`); await sleep(800); await shot('4c-lock-sheet-step2');
+await js(`document.querySelector('#lockSheet .sheetClose').click()`); await sleep(600);
+await tab('today'); await shot('1b-today-after');
+await tab('settings'); await js(`document.getElementById('test').click()`); await sleep(800); await shot('5-armed');
+await sleep(10500); await shot('6-ringing');
+await js(`document.getElementById('imup').click()`); await sleep(600);
+await js(`(() => { const e = document.getElementById('typeInput'); e.value = 'i am up for'; e.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+await sleep(200); await shot('7-type-check');
+await js(`(() => { const e = document.getElementById('typeInput'); e.value = 'i am up for calc ii'; e.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+await sleep(1300); await shot('8-done');
+
+try { await send('Browser.close'); } catch {}
+ws.close(); server.close(); await sleep(500); try { edge.kill(); } catch {}
+await sleep(300); try { rmSync(PROFILE, { recursive: true, force: true }); } catch {}

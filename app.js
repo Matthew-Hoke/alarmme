@@ -1,0 +1,919 @@
+// app.js: alarmMe. A clean alarm for a semester of classes: set it up once, get up on the first alarm.
+// Screens: tabs (Today, Week, Classes, Settings) -> armed -> ringing -> check (type or camera) -> done.
+// Logic lives in tested modules: semester.js (schedule), link.js (wake link), why.js (typing check),
+// hop.js (camera check), sounds.js (siren). This file is the screens and the alarm itself.
+import { renderLevel, renderSilence, wavBlob, SR } from './sounds.js';
+import { standingCheck, HopCounter, MotionHopCounter, levelAt } from './hop.js';
+import { whyProgress } from './why.js';
+import { DAY_SHORT, DAY_LONG, WEEK_ORDER, dayKeyOf, dateOf, addDays, atTime, cleanSemester, cleanClass, classesOn,
+  wakeFor, weekPlan, alarmOn, nextAlarm, cleanOnce, clockAlarms, daysText, semesterProgress, alarmStreak, LIMITS } from './semester.js';
+import { wakeLink, applyLink, readLink } from './link.js';
+
+// Google's MediaPipe pose model for the camera check (loaded by the phone, cached by sw.js).
+const VISION_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs';
+const WASM_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm';
+const MODEL_URL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
+
+const HOPS_NEEDED = 3;
+const STAND_HOLD_MS = 1500;
+const RING_MAX_AGE = 3 * 3600e3;    // a ring older than this is stale after a restart
+const CALM_MS = 20000;              // typing keeps the siren low this long after each keystroke
+const FIRST_ALARM_MS = 6 * 60e3;    // off within 6 min of the alarm time = up on the first alarm (backups ring at +5, +10)
+const ALREADY_UP_MS = 45 * 60e3;    // a backup alarm after you passed the check stays quiet
+
+const $ = (id) => document.getElementById(id);
+const KEY = 'alarmme.v1', LOG_KEY = 'alarmme.log';
+const safeJSON = (s) => { try { return JSON.parse(s); } catch { return null; } };
+const state = Object.assign(
+  { name: '', stopWith: 'type', ramp: 40, sirenMax: 4, facing: 'user', editedAt: 0, once: null,
+    alarmAt: null, armKey: null, ringingSince: null, ringKey: null, scheduledAt: null,
+    fromWake: false, practice: false, lastDoneAt: null,
+    clockSig: '', linkAt: 0, shortcutDone: false, verifiedAt: 0 }, // lock-screen setup progress
+  safeJSON(localStorage.getItem(KEY)) || {});
+state.sem = cleanSemester(state.sem);
+state.once = cleanOnce(state.once);
+function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch {} }
+// Any change to the schedule or settings: stamp it (so the wake link knows which copy is newer).
+function stamp() { state.editedAt = Date.now(); save(); updateLink(); }
+function touch() { stamp(); renderTab(); }
+
+const spokenName = () => (state.name || '').trim();
+const todayKey = () => dayKeyOf(new Date());
+const fmtTime = (ms) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const fmtHM = (hhmm) => { const [h, m] = hhmm.split(':').map(Number); return new Date(2000, 0, 1, h, m).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); };
+const fmtDate = (key) => dateOf(key).toLocaleDateString([], { month: 'short', day: 'numeric' });
+function fmtIn(ms) {
+  if (ms < 60000) return `${Math.max(0, Math.ceil(ms / 1000))} sec`;
+  const m = Math.round(ms / 60000), h = Math.floor(m / 60);
+  return h ? `${h} h ${m % 60} min` : `${m} min`;
+}
+const dayWord = (key) => (key === todayKey() ? 'Today' : key === addDays(todayKey(), 1) ? 'Tomorrow' : DAY_LONG[dateOf(key).getDay()]);
+
+// ---------------------------------------------------------------- screens
+const SCREENS = ['setup', 'armed', 'ringing', 'challenge', 'confirm', 'done'];
+let current = 'setup';
+function show(id) {
+  const changed = current !== id;
+  current = id;
+  for (const s of SCREENS) $(s).classList.toggle('hidden', s !== id);
+  document.body.classList.toggle('night', id === 'armed');
+  document.body.classList.toggle('challenge', id === 'challenge');
+  if (changed && id !== 'setup') replay($(id), 'enter');
+  window.scrollTo(0, 0);
+}
+function showGate(title, text) { $('gateTitle').textContent = title; $('gateText').textContent = text || ''; $('gate').classList.remove('hidden'); }
+function hideGate() { $('gate').classList.add('hidden'); }
+
+// ---------------------------------------------------------------- sound
+// One <audio> element, unlocked by a tap. It loops near-silence all night (keeps the audio session
+// open, so it plays even with the silent switch on), then louder and louder siren loops.
+// Backup path: Web Audio, unlocked by the same tap.
+const player = $('player');
+let urls = null, silentUrl = null, raw = null;
+function buildSounds() {
+  if (urls) return;
+  raw = [0, 1, 2, 3, 4].map(renderLevel);
+  urls = raw.map((s) => URL.createObjectURL(wavBlob(s)));
+  silentUrl = URL.createObjectURL(wavBlob(renderSilence()));
+}
+const audio = {
+  ctx: null, src: null, buffers: [], level: -1, mode: 'off', usingCtx: false,
+  unlock() { // only inside a tap handler
+    buildSounds();
+    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
+    try {
+      if (!this.ctx) this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+      this.ctx.resume();
+      const s = this.ctx.createBufferSource();
+      s.buffer = this.ctx.createBuffer(1, 1, 22050); s.connect(this.ctx.destination); s.start(0);
+    } catch {}
+    if (this.mode !== 'alarm') this.playSilent();
+  },
+  playSilent() {
+    this.mode = 'silent'; this.level = -1; this.stopCtx(); this.usingCtx = false;
+    player.loop = true; player.src = silentUrl; player.play().catch(() => {});
+  },
+  setLevel(n) {
+    if (this.mode === 'alarm' && n === this.level) return;
+    buildSounds();
+    this.mode = 'alarm'; this.level = n;
+    if (this.usingCtx) { this.playCtx(n); return; }
+    player.loop = true; player.src = urls[n];
+    player.play().then(hideGate).catch((e) => { if (e.name !== 'AbortError') this.fallback(); });
+  },
+  fallback() { // the <audio> element was blocked: try Web Audio, otherwise ask for a tap
+    const ctx = this.ctx;
+    if (ctx && ctx.state === 'running') { this.usingCtx = true; this.playCtx(this.level); return; }
+    if (ctx) ctx.resume().then(() => { if (ctx.state === 'running' && this.mode === 'alarm') { this.usingCtx = true; this.playCtx(this.level); hideGate(); } }).catch(() => {});
+    showGate('TAP ANYWHERE', 'iPhone needs one tap to let the alarm make sound.');
+  },
+  playCtx(n) {
+    this.stopCtx();
+    const ctx = this.ctx;
+    if (!this.buffers[n]) { const b = ctx.createBuffer(1, raw[n].length, SR); b.copyToChannel(raw[n], 0); this.buffers[n] = b; }
+    const s = ctx.createBufferSource();
+    s.buffer = this.buffers[n]; s.loop = true; s.connect(ctx.destination); s.start();
+    this.src = s;
+  },
+  stopCtx() { try { this.src && this.src.stop(); } catch {} this.src = null; },
+  ensure() { // restart whatever should be playing (after interruptions, the camera starting, etc.)
+    if (this.mode === 'alarm') {
+      if (this.usingCtx) { if (this.ctx.state !== 'running') this.ctx.resume().catch(() => {}); }
+      else if (player.paused) player.play().catch((e) => { if (e.name !== 'AbortError') this.fallback(); });
+    } else if (this.mode === 'silent' && player.paused) player.play().catch(() => {});
+  },
+  stop() { this.mode = 'off'; this.level = -1; this.usingCtx = false; this.stopCtx(); player.pause(); player.removeAttribute('src'); player.load(); },
+};
+// Pausing from the lock screen or Control Center doesn't work while it rings.
+player.addEventListener('pause', () => { if (audio.mode !== 'off') setTimeout(() => audio.ensure(), 150); });
+if ('mediaSession' in navigator) {
+  for (const a of ['play', 'pause', 'stop', 'seekbackward', 'seekforward', 'previoustrack', 'nexttrack', 'seekto']) {
+    try { navigator.mediaSession.setActionHandler(a, () => audio.ensure()); } catch {}
+  }
+}
+function setMediaTitle(title) {
+  try { navigator.mediaSession.metadata = new MediaMetadata({ title, artist: 'alarmMe', artwork: [{ src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png' }] }); } catch {}
+}
+
+// ---------------------------------------------------------------- voice (the phone's own, plain and calm)
+const speech = {
+  ok: 'speechSynthesis' in window, voice: null,
+  pickVoice() {
+    const vs = speechSynthesis.getVoices();
+    this.voice = vs.find((v) => /en[-_]US/i.test(v.lang) && /Samantha|Alex|Evan|Nicky|Aaron/i.test(v.name)) || vs.find((v) => /^en/i.test(v.lang)) || null;
+  },
+  say(text, { rate = 1, pitch = 1, volume = 1 } = {}) {
+    if (!this.ok) return Promise.resolve();
+    return new Promise((done) => {
+      try {
+        const u = new SpeechSynthesisUtterance(text);
+        u.lang = 'en-US'; u.rate = rate; u.pitch = pitch; u.volume = volume;
+        if (!this.voice) this.pickVoice();
+        if (this.voice) u.voice = this.voice;
+        const t = setTimeout(done, 2500 + text.length * 90); // some phones never fire "end"
+        u.onend = u.onerror = () => { clearTimeout(t); done(); };
+        speechSynthesis.speak(u);
+      } catch { done(); }
+    });
+  },
+  stop() { talk.stop(); if (this.ok) speechSynthesis.cancel(); },
+};
+if (speech.ok) speechSynthesis.addEventListener?.('voiceschanged', () => speech.pickVoice());
+
+// The class the alarm is getting you up for (null on a day with none).
+const ringFirst = () => (state.ringKey ? classesOn(state.sem, dateOf(state.ringKey).getDay())[0] || null : null);
+const elapsed = () => (state.ringingSince ? Date.now() - state.ringingSince : 0);
+const talkStage = () => (elapsed() < 20000 ? 1 : elapsed() < 45000 ? 2 : 3);
+
+// What the alarm says: the time, your first class, and plainer and plainer instructions.
+function talkLines(stage) {
+  const n = spokenName(), c = ringFirst(), now = fmtTime(Date.now());
+  const cls = c ? `${c.name} at ${fmtHM(c.time)}` : '';
+  if (stage === 1) return [`Good morning${n ? `, ${n}` : ''}. It's ${now}.`, c ? `Your first class is ${cls}.` : 'Time to get up.'];
+  if (stage === 2) return [`${n || 'Hey'}, time to get up.`, c ? `${c.name} starts at ${fmtHM(c.time)}. Get up now.` : 'Sit up. Feet on the floor.'];
+  return [`${n ? `${n}. ` : ''}Get up now.`, 'Feet on the floor. Stand up.', c ? `${cls}. Don't miss it.` : 'Up. Now.'];
+}
+const talk = {
+  on: false, busy: false, timer: null, i: 0, lastEnd: 0,
+  start() { if (this.on) return; this.on = true; this.lastEnd = 0; this.timer = setInterval(() => this.tick(), 300); this.tick(); },
+  stop() { this.on = false; clearInterval(this.timer); },
+  async tick() {
+    if (!this.on || this.busy) return;
+    const stage = talkStage();
+    if (Date.now() - this.lastEnd < [6000, 4000, 2500][stage - 1]) return;
+    const lines = current === 'confirm' ? ['Type the check to turn it off.'] : current === 'challenge' ? ['Stand up. Three hops.'] : talkLines(stage);
+    const text = lines[this.i++ % lines.length];
+    $('caption').textContent = text; // the camera screen keeps its own instructions; these are spoken there
+    this.busy = true;
+    try { await speech.say(text, { rate: stage === 3 ? 1.1 : 1, pitch: 1 }); } finally { this.busy = false; this.lastEnd = Date.now(); }
+  },
+};
+
+// ---------------------------------------------------------------- keep the screen on
+let wakeLock = null, wakeOk = null;
+async function keepAwake() {
+  if (wakeLock) return true;
+  if (!('wakeLock' in navigator)) { wakeOk = false; return false; }
+  try { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); wakeOk = true; }
+  catch { wakeOk = false; }
+  return wakeOk;
+}
+function releaseAwake() { if (wakeLock) wakeLock.release().catch(() => {}); wakeLock = null; }
+
+// ---------------------------------------------------------------- pose model (camera check)
+let posePromise = null;
+function loadPose() {
+  if (!posePromise) {
+    posePromise = (async () => {
+      const vision = await import(VISION_URL);
+      const files = await vision.FilesetResolver.forVisionTasks(WASM_URL);
+      const opts = (delegate) => ({ baseOptions: { modelAssetPath: MODEL_URL, delegate }, runningMode: 'VIDEO', numPoses: 1,
+        minPoseDetectionConfidence: 0.5, minPosePresenceConfidence: 0.5, minTrackingConfidence: 0.5 });
+      try { return await vision.PoseLandmarker.createFromOptions(files, opts('CPU')); }
+      catch { return await vision.PoseLandmarker.createFromOptions(files, opts('GPU')); }
+    })();
+    posePromise.catch(() => { posePromise = null; });
+  }
+  return posePromise;
+}
+const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
+function poseStatus() {
+  const el = $('poseStatus');
+  el.classList.toggle('hidden', state.stopWith !== 'hops');
+  if (state.stopWith !== 'hops') return;
+  el.className = 'status'; el.textContent = 'Hop checker: loading (needs internet the first time)…';
+  withTimeout(loadPose(), 45000).then(() => { el.className = 'status ok'; el.textContent = 'Hop checker: ready ✓'; })
+    .catch(() => { el.className = 'status bad'; el.textContent = 'Hop checker didn\'t load, so it will use a basic motion check. Connect to the internet and reopen to retry.'; });
+}
+
+// ---------------------------------------------------------------- arming (keep-open mode)
+function arm(test) {
+  audio.unlock();
+  keepAwake().then(updateArmed);
+  const next = nextAlarm(state.sem, state.once);
+  if (!test && !next) { showTab('week'); $('weekNext').textContent = 'No alarm to lock in. Add classes, or turn on a day.'; return; }
+  state.alarmAt = test ? Date.now() + 10000 : next.at;
+  state.armKey = test ? todayKey() : next.key;
+  state.ringingSince = null; state.fromWake = false; state.practice = !!test;
+  save();
+  if (test) speech.say('Test alarm in ten seconds.');
+  else speech.say(`Alarm set for ${fmtTime(state.alarmAt)}. Good night${spokenName() ? `, ${spokenName()}` : ''}.`);
+  setMediaTitle(`Alarm set for ${fmtTime(state.alarmAt)}`);
+  show('armed'); updateArmed();
+  if (state.stopWith === 'hops') loadPose().catch(() => {});
+}
+function updateArmed() {
+  if (!state.alarmAt) return;
+  $('armedNow').textContent = fmtTime(Date.now());
+  $('armedInfo').textContent = `Alarm ${fmtTime(state.alarmAt)} · rings in ${fmtIn(state.alarmAt - Date.now())}`;
+  const c = state.armKey && !state.practice ? classesOn(state.sem, dateOf(state.armKey).getDay())[0] : null;
+  $('armedClass').textContent = c ? `${c.name} at ${fmtHM(c.time)}` : '';
+  $('armedClass').classList.toggle('hidden', !c);
+  const warn = $('armedWarn');
+  warn.textContent = wakeOk === false ? 'The screen may auto-lock and stop the alarm. Tap here, or set Settings › Display & Brightness › Auto-Lock › Never.' : '';
+  warn.classList.toggle('hidden', wakeOk !== false);
+}
+function disarm() { state.alarmAt = null; save(); audio.stop(); speech.stop(); releaseAwake(); show('setup'); showTab('today'); }
+
+// ---------------------------------------------------------------- ringing
+function ring({ key, scheduledAt }) {
+  state.alarmAt = null; state.ringKey = key; state.scheduledAt = scheduledAt; state.ringingSince = Date.now();
+  save(); startRinging();
+}
+function startRinging() {
+  if (current !== 'challenge' && current !== 'confirm') show('ringing');
+  const c = ringFirst();
+  $('ringClassText').textContent = c ? `${c.name} · ${fmtHM(c.time)}` : '';
+  if (c && c.place) { const p = document.createElement('span'); p.className = 'ringPlace'; p.textContent = c.place; $('ringClassText').append(p); }
+  $('ringClass').classList.toggle('hidden', !c);
+  $('caption').textContent = '';
+  $('imup').textContent = state.stopWith === 'hops' ? 'I\'m up. Start the camera' : 'I\'m up';
+  $('ringHelp').textContent = state.stopWith === 'hops'
+    ? 'Prop the phone up and step back so it sees you head to toe, then do 3 hops.'
+    : 'Tap I\'m up, then type the check. There is no snooze.';
+  setMediaTitle(c ? `WAKE UP: ${c.name} at ${fmtHM(c.time)}` : 'WAKE UP');
+  keepAwake();
+  escalate();
+}
+let calmUntil = 0;
+function escalate() {
+  if (!state.ringingSince) return;
+  let lvl = Math.min(levelAt(elapsed(), state.ramp), state.sirenMax);
+  const calm = current === 'confirm' && Date.now() < calmUntil;
+  if (calm) lvl = Math.min(lvl, 1);
+  audio.setLevel(lvl);
+  document.body.dataset.level = String(lvl);
+  if (calm) { if (talk.on) speech.stop(); } else talk.start();
+}
+
+// ---------------------------------------------------------------- check: type it
+const typeTarget = () => { const c = ringFirst(); return c ? `I am up for ${c.name}` : 'I am up and out of bed'; };
+function startTypeCheck() {
+  $('typeTarget').dataset.target = typeTarget();
+  typedOk = [];
+  $('typeInput').value = '';
+  renderTyping('');
+  show('confirm');
+  calmUntil = Date.now() + CALM_MS;
+  speech.stop();
+  escalate();
+  setTimeout(() => audio.ensure(), 400);
+}
+let typedOk = [];
+function renderTyping(typed) {
+  const p = whyProgress($('typeTarget').dataset.target, typed);
+  const box = $('typeTarget');
+  box.textContent = '';
+  p.tokens.forEach((t, i) => {
+    const s = document.createElement('span');
+    s.textContent = t.text;
+    const okNow = t.need && t.ok;
+    if (okNow) s.className = typedOk[i] ? 'ok' : 'ok pop'; // a word that just turned lime pops
+    box.append(s, ' ');
+  });
+  typedOk = p.tokens.map((t) => t.need && t.ok);
+  return p;
+}
+$('typeInput').addEventListener('input', () => {
+  if (current !== 'confirm' || !state.ringingSince) return;
+  calmUntil = Date.now() + CALM_MS;
+  if (renderTyping($('typeInput').value).complete) { $('typeInput').blur(); finishAlarm(); } else escalate();
+});
+$('typeInput').addEventListener('focus', () => { calmUntil = Date.now() + CALM_MS; escalate(); });
+
+// ---------------------------------------------------------------- check: camera + 3 hops
+const cam = $('cam'), view = $('view'), vctx = view.getContext('2d');
+const small = document.createElement('canvas'), sctx = small.getContext('2d', { willReadFrequently: true });
+let ch = null;
+const REASONS = { none: 'Step back so I can see you head to toe', body: 'Step back. I need your whole body', feet: 'I can\'t see your feet. Step back or tilt the phone',
+  far: 'Come a little closer', upright: 'Stand up straight', sitting: 'Standing, not sitting' };
+function coach(t) { if ($('coach').textContent !== t) $('coach').textContent = t; }
+function step(id, on) { $(id).classList.toggle('on', on); }
+async function startCamera() {
+  stopCamera();
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: state.facing, width: { ideal: 640 }, height: { ideal: 480 } } });
+  cam.srcObject = stream; cam.muted = true;
+  await cam.play().catch(() => {});
+  const t0 = Date.now();
+  while (!cam.videoWidth && Date.now() - t0 < 4000) await new Promise((r) => setTimeout(r, 50));
+  if (!cam.videoWidth) throw new Error('no video');
+  view.width = cam.videoWidth; view.height = cam.videoHeight;
+  small.width = 48; small.height = Math.max(24, Math.round((48 * cam.videoHeight) / cam.videoWidth));
+}
+function stopCamera() { const s = cam.srcObject; if (s) s.getTracks().forEach((t) => t.stop()); cam.srcObject = null; }
+async function startChallenge() {
+  show('challenge');
+  $('retry').classList.add('hidden');
+  $('hopCount').textContent = `0/${HOPS_NEEDED}`;
+  step('stepStand', false); step('stepHop', false);
+  if (ch) ch.active = false;
+  const me = (ch = { active: true, phase: 'stand', standSince: 0, lastT: 0, prev: null, hop: new HopCounter(), motion: new MotionHopCounter(), mode: 'pose', pose: null, phaseStart: 0 });
+  coach('Starting camera…');
+  try { await startCamera(); } catch (e) {
+    me.active = false;
+    coach(e && e.name === 'NotAllowedError' ? 'Camera blocked. Tap "Try camera again" and press Allow.' : 'Camera didn\'t start. Tap "Try camera again".');
+    $('retry').classList.remove('hidden'); audio.ensure(); return;
+  }
+  audio.ensure(); setTimeout(() => audio.ensure(), 800); // the camera can interrupt sound on iPhone
+  if (!me.active) return;
+  coach('Loading hop checker…');
+  try { me.pose = await withTimeout(loadPose(), 15000); } catch { me.pose = null; }
+  if (!me.active) return;
+  me.mode = me.pose ? 'pose' : 'motion'; me.phaseStart = performance.now();
+  requestAnimationFrame(loop);
+}
+function loop(t) {
+  const me = ch;
+  if (!me || !me.active) return;
+  requestAnimationFrame(loop);
+  if (cam.readyState < 2 || t - me.lastT < 33) return;
+  me.lastT = t;
+  const mirror = state.facing === 'user', w = view.width, h = view.height;
+  vctx.save(); if (mirror) { vctx.translate(w, 0); vctx.scale(-1, 1); } vctx.drawImage(cam, 0, 0, w, h); vctx.restore();
+  if (me.mode === 'pose') posePass(me, t, mirror); else motionPass(me, t);
+}
+function posePass(me, t, mirror) {
+  let lm = null;
+  try { lm = me.pose.detectForVideo(cam, t).landmarks?.[0] || null; } catch { me.mode = 'motion'; me.phaseStart = t; return; }
+  if (me.phase === 'stand') {
+    const st = standingCheck(lm);
+    drawSkeleton(lm, mirror, st.ok); step('stepStand', st.ok);
+    if (st.ok) { if (!me.standSince) me.standSince = t; const left = STAND_HOLD_MS - (t - me.standSince); if (left <= 0) gotStanding(me); else coach(`Hold still… ${Math.ceil(left / 500)}`); }
+    else { me.standSince = 0; coach(REASONS[st.reason] || REASONS.none); }
+  } else {
+    const r = me.hop.update(lm, t);
+    drawSkeleton(lm, mirror, r.tracked);
+    if (r.event === 'hop') onHop(me, r.hops); else if (!r.tracked) coach('Stay in frame, head to toe'); else if (r.hops === 0) coach('Now 3 hops');
+  }
+}
+function motionPass(me, t) {
+  sctx.drawImage(cam, 0, 0, small.width, small.height);
+  const d = sctx.getImageData(0, 0, small.width, small.height).data, g = new Uint8Array(d.length / 4);
+  for (let i = 0; i < g.length; i++) g[i] = (d[i * 4] * 3 + d[i * 4 + 1] * 6 + d[i * 4 + 2]) / 10;
+  let changed = 0;
+  if (me.prev) for (let i = 0; i < g.length; i++) if (Math.abs(g[i] - me.prev[i]) > 28) changed++;
+  const frac = me.prev ? changed / g.length : 0;
+  me.prev = g;
+  if (me.phase === 'stand') { const left = 5000 - (t - me.phaseStart); if (left > 0) coach(`Basic mode: stand back, whole body in view… ${Math.ceil(left / 1000)}`); else { step('stepStand', true); gotStanding(me); } }
+  else { const r = me.motion.update(frac, t); if (r.event === 'hop') onHop(me, r.hops); else if (r.hops === 0) coach('3 hops. Pause between them'); }
+}
+function gotStanding(me) { me.phase = 'hop'; me.hop.reset(); me.motion.reset(); coach('Good. Now 3 hops'); speech.say('Good. Now three hops.'); }
+function onHop(me, n) {
+  const el = $('hopCount');
+  el.textContent = `${Math.min(n, HOPS_NEEDED)}/${HOPS_NEEDED}`;
+  el.classList.remove('bump'); void el.offsetWidth; el.classList.add('bump');
+  if (speech.ok) speechSynthesis.cancel();
+  speech.say(['One', 'Two', 'Three'][Math.min(n, 3) - 1] || 'Hop');
+  if (n >= HOPS_NEEDED) { me.active = false; step('stepHop', true); finishAlarm({ motion: me.mode === 'motion' }); }
+  else coach(`${n}. Keep going`);
+}
+const BONES = [[11, 12], [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [24, 26], [26, 28], [11, 13], [13, 15], [12, 14], [14, 16]];
+function drawSkeleton(lm, mirror, good) {
+  if (!lm) return;
+  const w = view.width, h = view.height, P = (i) => [(mirror ? 1 - lm[i].x : lm[i].x) * w, lm[i].y * h];
+  vctx.lineWidth = Math.max(3, w / 120); vctx.strokeStyle = good ? '#d6f74a' : '#ff9a1f'; vctx.fillStyle = vctx.strokeStyle;
+  for (const [a, b] of BONES) {
+    if ((lm[a].visibility ?? 1) < 0.4 || (lm[b].visibility ?? 1) < 0.4) continue;
+    const [x1, y1] = P(a), [x2, y2] = P(b); vctx.beginPath(); vctx.moveTo(x1, y1); vctx.lineTo(x2, y2); vctx.stroke();
+  }
+}
+
+// ---------------------------------------------------------------- done, streak
+const loadLog = () => safeJSON(localStorage.getItem(LOG_KEY)) || [];
+function addLog(entry) { const log = [entry, ...loadLog()].slice(0, 400); try { localStorage.setItem(LOG_KEY, JSON.stringify(log)); } catch {} return log; }
+const firstHits = (log) => new Set(log.filter((e) => e.first).map((e) => e.key));
+const streakNow = () => alarmStreak(state.sem, firstHits(loadLog()));
+const streakText = (n) => (n > 1 ? `🔥 ${n} alarm days in a row up on the first alarm` : n === 1 ? '🔥 Up on the first alarm. Do it again next time to start a streak.' : '');
+
+function renderClassList(el, key, emptyText) {
+  el.textContent = '';
+  const list = key ? classesOn(state.sem, dateOf(key).getDay()) : [];
+  if (!list.length) { const p = document.createElement('span'); p.className = 'empty'; p.textContent = emptyText; el.append(p); return; }
+  for (const c of list) {
+    const row = document.createElement('span'); row.className = 'classItem';
+    const t = document.createElement('span'); t.className = 'classTime'; t.textContent = fmtHM(c.time);
+    const n = document.createElement('span'); n.className = 'className'; n.textContent = c.name;
+    row.append(t, n);
+    if (c.place) { const p = document.createElement('span'); p.className = 'classPlace'; p.textContent = c.place; row.append(p); }
+    el.append(row);
+  }
+}
+function finishAlarm({ emergency = false, motion = false } = {}) {
+  const rangFor = elapsed(), key = state.ringKey || todayKey();
+  const first = !emergency && !state.practice && !!state.scheduledAt && Date.now() - state.scheduledAt <= FIRST_ALARM_MS;
+  if (state.fromWake) state.lastDoneAt = Date.now();
+  state.ringingSince = null; state.fromWake = false; save();
+  speech.stop(); audio.stop(); releaseAwake();
+  if (ch) ch.active = false;
+  setTimeout(stopCamera, 300);
+  delete document.body.dataset.level;
+  const mins = Math.floor(rangFor / 60000), secs = Math.round((rangFor % 60000) / 1000);
+  const took = `${mins ? `${mins} min ` : ''}${secs} sec`;
+  const badge = $('badge');
+  if (emergency) {
+    $('doneTitle').textContent = 'Alarm stopped.';
+    $('doneInfo').textContent = `Emergency stop at ${fmtTime(Date.now())} after ${took}. It doesn't count toward your streak.`;
+    badge.classList.add('hidden');
+    $('streak').textContent = '';
+  } else {
+    $('doneTitle').textContent = `You're up${spokenName() ? `, ${spokenName()}` : ''}.`;
+    $('doneInfo').textContent = `Off at ${fmtTime(Date.now())} after ${took}.${motion ? ' (Checked with the basic motion check.)' : ''}`;
+    badge.textContent = state.practice ? 'Practice run' : first ? 'Up on the first alarm ✓' : 'Up, but not on the first alarm';
+    badge.classList.toggle('miss', state.practice || !first);
+    badge.classList.remove('hidden');
+    if (state.practice) $('streak').textContent = 'Practice runs don\'t count toward your streak.';
+    else { addLog({ t: Date.now(), key, secs: Math.round(rangFor / 1000), first }); $('streak').textContent = streakText(streakNow()); }
+    const c = ringFirst();
+    speech.say(c ? `Good. ${c.name} is at ${fmtHM(c.time)}.` : 'Good. You\'re up.');
+  }
+  $('streak').classList.toggle('hidden', !$('streak').textContent);
+  $('doneCheck').classList.toggle('stop', emergency);
+  replay($('doneCheck'), 'draw');
+  $('doneLabel').textContent = `${dayWord(key)}'s classes`;
+  renderClassList($('doneClasses'), key, 'No classes.');
+  $('ringAnyway').classList.add('hidden');
+  show('done');
+}
+// Quiet screens for the wake link: already up (a backup alarm), or no alarm today (break, weekend…).
+function showQuiet(title, info, { up = false } = {}) {
+  $('doneCheck').classList.toggle('stop', !up);
+  replay($('doneCheck'), 'draw');
+  $('doneTitle').textContent = title;
+  $('doneInfo').textContent = info;
+  $('badge').classList.add('hidden');
+  $('streak').textContent = streakText(streakNow());
+  $('streak').classList.toggle('hidden', !$('streak').textContent);
+  $('doneLabel').textContent = 'Today\'s classes';
+  renderClassList($('doneClasses'), todayKey(), 'No classes today.');
+  $('ringAnyway').classList.remove('hidden');
+  show('done');
+}
+const QUIET = {
+  break: ['Break day.', 'No classes, so alarmMe is staying quiet.'],
+  after: ['The semester is over.', 'alarmMe is staying quiet. Delete your Clock alarms, or set up next semester in Classes.'],
+  before: ['The semester hasn\'t started.', 'alarmMe is staying quiet until the first day.'],
+  skipped: ['Skipped today.', 'You skipped today\'s alarm on the Today tab.'],
+  none: ['No alarm today.', 'No classes today, so alarmMe is staying quiet.'],
+  off: ['No alarm today.', 'Today is switched off on the Week tab.'],
+};
+
+// ---------------------------------------------------------------- tabs
+let tab = 'today';
+const TABS = ['today', 'week', 'classes', 'settings'];
+function showTab(name) {
+  const changed = tab !== name;
+  tab = name;
+  for (const t of TABS) $(`tab-${t}`).classList.toggle('hidden', t !== name);
+  for (const b of $('tabbar').querySelectorAll('button')) b.classList.toggle('on', b.dataset.tab === name);
+  $('tabInk').style.transform = `translateX(${TABS.indexOf(name) * 100}%)`;
+  if (changed) replay($(`tab-${name}`), 'enter');
+  renderTab();
+  window.scrollTo(0, 0);
+}
+function renderTab() {
+  if (tab === 'today') renderToday();
+  if (tab === 'week') renderWeek();
+  if (tab === 'classes') renderClasses();
+  if (tab === 'settings') renderSettings();
+  renderLockStatus();
+}
+$('tabbar').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) showTab(b.dataset.tab); });
+$('dayCard').addEventListener('click', () => showTab('classes'));
+// Restarts a CSS animation class on an element.
+function replay(el, cls) { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
+
+// ---------------------------------------------------------------- feel: ripples and haptic taps
+// iPhone has no vibration API for web pages. On iOS 18+, tapping a hidden "switch" checkbox gives a
+// light haptic tick; elsewhere navigator.vibrate does it. Both fail silently where unsupported.
+const haptic = (() => {
+  let label = null;
+  return () => {
+    try {
+      if (navigator.vibrate) { navigator.vibrate(8); return; }
+      if (!label) {
+        label = document.createElement('label');
+        label.setAttribute('aria-hidden', 'true');
+        label.style.cssText = 'position:fixed;left:-99px;top:0;width:1px;height:1px;overflow:hidden;';
+        const input = document.createElement('input');
+        input.type = 'checkbox'; input.setAttribute('switch', ''); input.tabIndex = -1;
+        label.append(input); document.body.append(label);
+      }
+      label.click();
+    } catch {}
+  };
+})();
+const PRESSABLE = '.big, .ghost, .lockIn, .ringBtn, .copy, .chipBtn, .seg button, .dayPick button, .classRow, .tabbar button, .chipDel, .statusChip, .dayCard, .sheetClose, .toggle';
+document.addEventListener('pointerdown', (e) => {
+  const b = e.target.closest(PRESSABLE);
+  if (!b || b.disabled) return;
+  const r = b.getBoundingClientRect(), d = Math.max(r.width, r.height);
+  const s = document.createElement('span');
+  s.className = 'ripple';
+  s.style.width = s.style.height = `${d}px`;
+  s.style.left = `${e.clientX - r.left - d / 2}px`;
+  s.style.top = `${e.clientY - r.top - d / 2}px`;
+  b.append(s);
+  s.addEventListener('animationend', () => s.remove());
+  setTimeout(() => s.remove(), 900);
+  haptic();
+}, { passive: true });
+document.addEventListener('touchstart', () => {}, { passive: true }); // lets :active styles show on iPhone
+
+// ---------------------------------------------------------------- sheets
+let openSheetId = null;
+function openSheet(id) {
+  if (openSheetId) closeSheet();
+  openSheetId = id;
+  $(id).classList.add('open');
+  document.body.classList.add('sheetOpen');
+}
+function closeSheet() {
+  if (!openSheetId) return;
+  $(openSheetId).classList.remove('open');
+  document.body.classList.remove('sheetOpen');
+  openSheetId = null;
+  renderTab();
+}
+for (const s of document.querySelectorAll('.sheet')) {
+  s.addEventListener('click', (e) => { if (e.target === s || e.target.closest('[data-close]')) closeSheet(); });
+}
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSheet(); });
+
+// TODAY
+function renderToday() {
+  state.once = cleanOnce(state.once);
+  const next = nextAlarm(state.sem, state.once);
+  const shown = next ? fmtTime(next.at) : 'Off';
+  if ($('nextTime').textContent !== shown) { $('nextTime').textContent = shown; replay($('nextTime'), 'tick'); }
+  $('nextTime').classList.toggle('off', !next);
+  $('onceTime').value = next ? next.time : '07:00';
+  const why = !next ? '' : next.once ? 'just this once' : next.first && next.source === 'class' ? `${next.first.name} at ${fmtHM(next.first.time)}` : next.source === 'manual' ? 'set by hand' : '';
+  const prog = semesterProgress(state.sem);
+  $('nextInfo').textContent = next ? `${dayWord(next.key)} · in ${fmtIn(next.at - Date.now())}${why ? ` · ${why}` : ''}`
+    : !state.sem.classes.length ? 'Add your classes to get alarms.' : prog.state === 'after' ? 'The semester is over.' : 'No alarms on. Turn on a day in Week.';
+  $('onceUndo').classList.toggle('hidden', !state.once);
+  $('dayLabel').textContent = next ? `${dayWord(next.key)}'s classes` : 'Classes';
+  renderClassList($('dayClasses'), next ? next.key : null, state.sem.classes.length ? 'No classes that day.' : 'No classes yet. Tap to add your semester.');
+  const n = streakNow();
+  $('tileStreak').textContent = `${n} ${n === 1 ? 'day' : 'days'}`;
+  $('tileSemesterLabel').textContent = prog.state === 'during' ? `Semester · ${prog.weeks} weeks` : 'Semester';
+  $('tileSemester').textContent = prog.state === 'before' ? `Starts ${fmtDate(state.sem.start)}` : prog.state === 'after' ? 'Over' : `Week ${prog.week}`;
+}
+// A one-day change isn't part of the wake link, so it doesn't make the link out of date.
+$('onceTime').addEventListener('change', () => {
+  const v = $('onceTime').value;
+  if (!v) return;
+  const base = nextAlarm(state.sem, null);
+  state.once = { day: base ? base.key : addDays(todayKey(), 1), time: v };
+  save(); renderTab();
+});
+$('onceUndo').addEventListener('click', () => { state.once = null; save(); renderTab(); });
+$('lockChip').addEventListener('click', () => openLockSheet());
+
+// WEEK
+function renderWeek() {
+  $('ready').value = String(state.sem.ready);
+  const box = $('weekRows');
+  box.textContent = '';
+  for (const dow of WEEK_ORDER) {
+    const d = state.sem.days[dow], w = wakeFor(state.sem, dow);
+    const row = document.createElement('div');
+    row.className = `dayRow${w.time ? '' : ' off'}`;
+    const text = document.createElement('div'); text.className = 'dayText';
+    const name = document.createElement('span'); name.className = 'dayName'; name.textContent = DAY_LONG[dow];
+    const sub = document.createElement('span'); sub.className = 'daySub';
+    const cls = w.first ? `${w.first.name} ${fmtHM(w.first.time)}` : 'No classes';
+    const tag = { class: 'AUTO', manual: 'BY HAND', off: 'OFF' }[w.source];
+    if (tag) { const b = document.createElement('b'); b.textContent = tag; sub.append(b, ' · '); }
+    sub.append(cls);
+    text.append(name, sub);
+    const time = document.createElement('input');
+    time.type = 'time'; time.value = w.time || d.time; time.setAttribute('aria-label', `${DAY_LONG[dow]} alarm time`);
+    time.addEventListener('change', () => { if (time.value) { state.sem.days[dow] = { mode: 'manual', time: time.value }; touch(); } });
+    const tog = document.createElement('button');
+    tog.type = 'button'; tog.className = 'toggle';
+    tog.setAttribute('aria-pressed', String(!!w.time)); tog.setAttribute('aria-label', `${DAY_LONG[dow]} alarm on`);
+    tog.addEventListener('click', () => {
+      state.sem.days[dow] = w.time ? { ...d, mode: 'off' } : { ...d, mode: classesOn(state.sem, dow).length ? 'auto' : 'manual' };
+      // flip the switch first so its knob springs across, then redraw the week
+      tog.setAttribute('aria-pressed', String(!w.time));
+      setTimeout(touch, 220);
+    });
+    row.append(text, time, tog);
+    box.append(row);
+  }
+  const count = weekPlan(state.sem).filter((p) => p.time).length;
+  $('weekSummary').textContent = `${count} alarm${count === 1 ? '' : 's'} a week`;
+  const next = nextAlarm(state.sem, state.once);
+  $('weekNext').textContent = next ? `Next: ${DAY_LONG[next.day]} ${fmtDate(next.key)} at ${fmtTime(next.at)}.` : 'No alarms coming up.';
+}
+$('ready').addEventListener('change', () => { state.sem.ready = Number($('ready').value); state.sem = cleanSemester(state.sem); touch(); });
+$('resetWeek').addEventListener('click', () => { state.sem.days = state.sem.days.map((d) => ({ ...d, mode: 'auto' })); touch(); });
+
+// CLASSES
+let editing = null;                 // id of the class being edited, or null when adding
+let formDays = [];
+function renderClasses() {
+  $('semStart').value = state.sem.start;
+  $('semEnd').value = state.sem.end;
+  const prog = semesterProgress(state.sem);
+  $('semSummary').textContent = `${prog.weeks} weeks`;
+  const rows = $('classRows');
+  rows.textContent = '';
+  const sorted = [...state.sem.classes].sort((a, b) => Math.min(...a.days.map((d) => (d + 6) % 7)) - Math.min(...b.days.map((d) => (d + 6) % 7)) || a.time.localeCompare(b.time));
+  for (const c of sorted) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'classRow';
+    const text = document.createElement('span'); text.className = 'dayText';
+    const n = document.createElement('span'); n.className = 'className'; n.textContent = c.name;
+    const s = document.createElement('span'); s.className = 'daySub'; s.textContent = `${daysText(c.days)} · ${fmtHM(c.time)}${c.place ? ` · ${c.place}` : ''}`;
+    text.append(n, s);
+    b.append(text);
+    b.addEventListener('click', () => openClassSheet(c));
+    rows.append(b);
+  }
+  rows.classList.toggle('hidden', !sorted.length);
+  $('noClasses').classList.toggle('hidden', !!sorted.length);
+  $('addClass').textContent = sorted.length ? '+ Add another class' : '+ Add your first class';
+  const br = $('breakRows');
+  br.textContent = '';
+  for (const k of state.sem.breaks) {
+    const row = document.createElement('div'); row.className = 'breakRow';
+    const t = document.createElement('span'); t.textContent = k.from === k.to ? fmtDate(k.from) : `${fmtDate(k.from)} – ${fmtDate(k.to)}`;
+    const del = document.createElement('button'); del.type = 'button'; del.className = 'chipDel'; del.textContent = 'Remove';
+    del.addEventListener('click', () => { state.sem.breaks = state.sem.breaks.filter((x) => x !== k); touch(); });
+    row.append(t, del); br.append(row);
+  }
+}
+function renderDayPick(popped = null) {
+  const box = $('classDays');
+  box.textContent = '';
+  for (const dow of WEEK_ORDER) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = DAY_SHORT[dow].slice(0, 2); b.setAttribute('aria-label', DAY_LONG[dow]);
+    b.classList.toggle('on', formDays.includes(dow)); b.setAttribute('aria-pressed', String(formDays.includes(dow)));
+    if (dow === popped) b.classList.add('pop');
+    b.addEventListener('click', () => { formDays = formDays.includes(dow) ? formDays.filter((x) => x !== dow) : [...formDays, dow]; renderDayPick(dow); });
+    box.append(b);
+  }
+}
+// The class sheet: c = a class to edit, or nothing to add one.
+function openClassSheet(c = null) {
+  editing = c ? c.id : null;
+  formDays = c ? [...c.days] : [];
+  $('className').value = c ? c.name : '';
+  $('classTime').value = c ? c.time : ($('classTime').value || '09:00');
+  $('classPlace').value = c ? c.place : '';
+  $('classFormTitle').textContent = c ? 'Edit class' : 'Add a class';
+  $('classSave').textContent = c ? 'Save class' : 'Add class';
+  $('classDelete').classList.toggle('hidden', !c);
+  $('classNote').classList.add('hidden');
+  renderDayPick();
+  openSheet('classSheet');
+}
+$('addClass').addEventListener('click', () => openClassSheet());
+$('classSave').addEventListener('click', () => {
+  const c = cleanClass({ id: editing || undefined, name: $('className').value, days: formDays, time: $('classTime').value, place: $('classPlace').value });
+  const problem = !c.name ? 'Give the class a name.' : !c.days.length ? 'Pick at least one day.' : !editing && state.sem.classes.length >= LIMITS.classes ? `Up to ${LIMITS.classes} classes.` : '';
+  if (problem) { $('classNote').textContent = problem; $('classNote').classList.remove('hidden'); replay($('classNote'), 'shake'); return; }
+  state.sem.classes = editing ? state.sem.classes.map((x) => (x.id === editing ? c : x)) : [...state.sem.classes, c];
+  editing = null;
+  stamp(); closeSheet();
+});
+$('classDelete').addEventListener('click', () => { state.sem.classes = state.sem.classes.filter((x) => x.id !== editing); editing = null; stamp(); closeSheet(); });
+for (const id of ['semStart', 'semEnd']) {
+  $(id).addEventListener('change', () => {
+    state.sem = cleanSemester({ ...state.sem, start: $('semStart').value || state.sem.start, end: $('semEnd').value || state.sem.end });
+    touch();
+  });
+}
+$('breakAdd').addEventListener('click', () => {
+  const from = $('breakFrom').value, to = $('breakTo').value || from;
+  if (!from) return;
+  state.sem = cleanSemester({ ...state.sem, breaks: [...state.sem.breaks, { from, to }] });
+  $('breakFrom').value = ''; $('breakTo').value = '';
+  touch();
+});
+
+// SETTINGS
+function renderSettings() {
+  $('name').value = state.name;
+  for (const b of $('stopWith').querySelectorAll('button')) b.classList.toggle('on', b.dataset.v === state.stopWith);
+  $('stopNote').textContent = state.stopWith === 'hops'
+    ? 'Prop the phone up, stand back so it sees you head to toe, do 3 hops. Runs on the phone; works offline after the first load.'
+    : `Type a short line, like "I am up for ${state.sem.classes[0]?.name || 'Calc II'}". Small typos are fine.`;
+  $('sirenMax').value = String(state.sirenMax);
+  $('ramp').value = String(state.ramp);
+}
+$('name').addEventListener('change', () => { state.name = $('name').value.replace(/\s+/g, ' ').trim().slice(0, 24); touch(); });
+$('stopWith').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; state.stopWith = b.dataset.v; touch(); poseStatus(); });
+$('sirenMax').addEventListener('change', () => { state.sirenMax = Number($('sirenMax').value); touch(); });
+$('ramp').addEventListener('change', () => { state.ramp = Number($('ramp').value); touch(); });
+
+// ---------------------------------------------------------------- lock-screen setup
+// Four steps: classes, the Clock alarms, the Shortcut (with a current link), and a test that ticks
+// itself when the wake link opens alarmMe. The status shows on Today and in Settings.
+const clockSig = () => clockAlarms(state.sem).map((a) => `${a.time}:${a.days.join('')}`).join('|');
+function lockState() {
+  const alarms = clockAlarms(state.sem);
+  const classes = state.sem.classes.length > 0 && alarms.length > 0;
+  const clockMade = !!state.clockSig;
+  const clockCurrent = clockMade && state.clockSig === clockSig();
+  const linkCurrent = !!state.linkAt && state.linkAt >= (state.editedAt || 0);
+  const shortcut = !!state.shortcutDone;
+  const tested = !!state.verifiedAt;
+  const steps = { classes, clock: clockCurrent, shortcut: shortcut && linkCurrent, test: tested };
+  const done = Object.values(steps).filter(Boolean).length;
+  let status = 'setup', text = `Lock-screen alarm: set up (${done} of 4)`;
+  if (clockMade && !clockCurrent) { status = 'stale'; text = 'Alarm times changed: update Clock'; }
+  else if (shortcut && !linkCurrent) { status = 'stale'; text = 'Schedule changed: copy your link again'; }
+  else if (done === 4) { status = 'ready'; text = 'Lock-screen alarm ready'; }
+  return { steps, done, status, text, alarms, clockMade, clockCurrent, shortcut, linkCurrent };
+}
+function renderLockStatus() {
+  const s = lockState();
+  $('lockChip').dataset.state = s.status; $('lockChipText').textContent = s.text;
+  $('lockStatus').dataset.state = s.status; $('lockStatusText').textContent = s.text;
+  $('openLock').textContent = s.status === 'ready' ? 'Review setup' : s.status === 'stale' ? 'Fix it' : s.done ? 'Continue setup' : 'Set up';
+  if (openSheetId === 'lockSheet') renderLockSheet(s);
+}
+function renderLockSheet(s = lockState()) {
+  $('lockBar').style.width = `${(s.done / 4) * 100}%`;
+  const firstOpen = ['classes', 'clock', 'shortcut', 'test'].find((k) => !s.steps[k]);
+  for (const [k, id] of [['classes', 'stepClasses'], ['clock', 'stepClock'], ['shortcut', 'stepShortcut'], ['test', 'stepTest']]) {
+    $(id).classList.toggle('done', !!s.steps[k]);
+    $(id).classList.toggle('current', k === firstOpen);
+  }
+  $('stepClock').classList.toggle('warn', s.clockMade && !s.clockCurrent);
+  $('stepShortcut').classList.toggle('warn', s.shortcut && !s.linkCurrent);
+  const nc = state.sem.classes.length;
+  $('stepClassesText').textContent = nc ? `${nc} class${nc === 1 ? '' : 'es'}, ${s.alarms.length} alarm time${s.alarms.length === 1 ? '' : 's'} a week.` : 'alarmMe works out your alarms from your classes.';
+  $('goClasses').classList.toggle('hidden', !!nc);
+  const list = $('clockList');
+  list.textContent = '';
+  if (!s.alarms.length) { const li = document.createElement('li'); li.textContent = 'Add your classes first. Your Clock alarms appear here.'; list.append(li); }
+  for (const a of s.alarms) {
+    const li = document.createElement('li');
+    const t = document.createElement('span'); t.className = 't'; t.textContent = fmtHM(a.time);
+    const d = document.createElement('span'); d.className = 'd'; d.textContent = daysText(a.days);
+    const b = document.createElement('span'); b.className = 'b'; b.textContent = `Backups ${a.backups.map(fmtHM).join(' and ')}, same days`;
+    li.append(t, d, b); list.append(li);
+  }
+  $('clockChanged').classList.toggle('hidden', !(s.clockMade && !s.clockCurrent));
+  $('clockDone').textContent = s.clockCurrent ? 'Made ✓' : s.clockMade ? 'I updated them' : 'I made them';
+  $('clockDone').disabled = !s.alarms.length;
+  $('linkStale').classList.toggle('hidden', !(s.shortcut && !s.linkCurrent));
+  $('shortcutDone').textContent = s.shortcut && s.linkCurrent ? 'Added ✓' : s.shortcut ? 'I pasted the new link' : 'I added it';
+  $('stepTestText').className = `status${state.verifiedAt ? ' ok' : ''}`;
+  $('stepTestText').textContent = state.verifiedAt
+    ? `Worked ✓ Your Shortcut opened alarmMe on ${new Date(state.verifiedAt).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}.`
+    : 'Not tested yet.';
+  const homeScreen = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+  $('standaloneNote').classList.toggle('hidden', !homeScreen);
+  updateLink();
+}
+function openLockSheet() { renderLockSheet(); openSheet('lockSheet'); }
+$('openLock').addEventListener('click', openLockSheet);
+$('goClasses').addEventListener('click', () => { closeSheet(); showTab('classes'); });
+$('clockDone').addEventListener('click', () => { state.clockSig = clockSig(); save(); renderLockStatus(); });
+$('shortcutDone').addEventListener('click', () => { state.shortcutDone = true; if (!state.linkAt || state.linkAt < state.editedAt) state.linkAt = state.editedAt; save(); renderLockStatus(); });
+
+// The wake link: this copy of alarmMe's address plus the whole setup.
+const OWN_HOST = /(^|\.)github\.io$|^localhost$|^127\.0\.0\.1$/.test(location.hostname);
+function updateLink() { $('wakeLink').value = wakeLink(`${location.origin}${location.pathname}`, state); }
+$('copyLink').addEventListener('click', () => {
+  const input = $('wakeLink'), btn = $('copyLink');
+  state.linkAt = state.editedAt || Date.now(); save(); // this copy matches the schedule as it is now
+  const ok = () => { btn.textContent = 'Copied ✓'; setTimeout(() => { btn.textContent = 'Copy'; }, 2000); renderLockStatus(); };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(input.value).then(ok, () => { input.select(); ok(); });
+  else { input.select(); try { document.execCommand('copy'); } catch {} ok(); }
+});
+
+function wipeAll() {
+  for (const k of [KEY, LOG_KEY]) localStorage.removeItem(k);
+  Object.assign(state, { name: '', stopWith: 'type', ramp: 40, sirenMax: 4, once: null, sem: cleanSemester(null), editedAt: Date.now(),
+    clockSig: '', linkAt: 0, shortcutDone: false, verifiedAt: 0 });
+  save(); renderTab();
+  $('wipeNote').textContent = 'Deleted. alarmMe is back to a blank semester.';
+}
+
+// ---------------------------------------------------------------- wiring
+function makeHold(el, ms, onDone) {
+  let timer = null;
+  el.style.setProperty('--hold', `${ms}ms`);
+  el.addEventListener('pointerdown', (e) => { e.preventDefault(); el.classList.add('holding'); haptic(); timer = setTimeout(() => { el.classList.remove('holding'); haptic(); onDone(); }, ms); });
+  for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) el.addEventListener(ev, () => { el.classList.remove('holding'); clearTimeout(timer); });
+  el.addEventListener('contextmenu', (e) => e.preventDefault());
+}
+makeHold($('disarm'), 1500, disarm);
+for (const id of ['sosRing', 'sosHop', 'sosType']) makeHold($(id), 5000, () => { if (state.ringingSince) finishAlarm({ emergency: true }); });
+makeHold($('wipe'), 3000, wipeAll);
+$('arm').addEventListener('click', () => arm(false));
+$('test').addEventListener('click', () => arm(true));
+$('imup').addEventListener('click', () => { audio.ensure(); if (state.stopWith === 'hops') startChallenge(); else startTypeCheck(); });
+$('retry').addEventListener('click', () => { audio.ensure(); startChallenge(); });
+$('flip').addEventListener('click', () => { state.facing = state.facing === 'user' ? 'environment' : 'user'; save(); audio.ensure(); startChallenge(); });
+$('back').addEventListener('click', () => { speech.stop(); show('setup'); showTab('today'); });
+$('ringAnyway').addEventListener('click', () => {
+  state.lastDoneAt = null; state.fromWake = true; state.practice = true; save();
+  audio.unlock(); speech.say(' ', { volume: 0 });
+  ring({ key: todayKey(), scheduledAt: null });
+});
+$('armed').addEventListener('click', (e) => { if (e.target.closest('#disarm')) return; keepAwake().then(updateArmed); audio.ensure(); });
+$('gate').addEventListener('click', () => {
+  hideGate(); audio.unlock(); speech.say(' ', { volume: 0 }); keepAwake().then(updateArmed);
+  if (state.ringingSince) { audio.level = -1; escalate(); } else if (state.alarmAt) { show('armed'); updateArmed(); }
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  if (state.alarmAt || state.ringingSince) keepAwake().then(updateArmed);
+  audio.ensure(); tick();
+});
+
+function tick() {
+  const now = Date.now();
+  $('now').textContent = fmtTime(now);
+  if (current === 'ringing') $('ringNow').textContent = fmtTime(now);
+  if (current === 'setup' && tab === 'today' && !openSheetId && new Date(now).getSeconds() === 0) renderToday();
+  if (state.alarmAt) { if (now >= state.alarmAt) ring({ key: state.armKey || todayKey(), scheduledAt: state.practice ? null : state.alarmAt }); else if (current === 'armed') updateArmed(); }
+  if (state.ringingSince) { escalate(); audio.ensure(); }
+}
+
+function boot() {
+  document.body.classList.toggle('preview', !OWN_HOST);
+  const params = new URLSearchParams(location.search);
+  const wake = params.has('wake');
+  const carried = wake ? readLink(params) : null;
+  applyLink(state, params); // the link's setup, if it's newer than this copy's
+  // The Shortcut just opened alarmMe: the chain works. The link in it is current only if it carries
+  // the latest schedule (an old link still opens the app, but with old classes).
+  if (wake) { state.verifiedAt = Date.now(); if (carried) state.linkAt = Math.max(state.linkAt || 0, carried.editedAt); }
+  if (location.search) { save(); history.replaceState(null, '', location.pathname); }
+  showTab('today');
+  poseStatus();
+  const now = Date.now();
+  if (wake) {
+    state.alarmAt = null; state.fromWake = true; state.practice = false; save();
+    const key = todayKey(), a = alarmOn(state.sem, state.once, key);
+    if (state.lastDoneAt && now - state.lastDoneAt < ALREADY_UP_MS) {
+      showQuiet('You\'re already up.', `You turned alarmMe off at ${fmtTime(state.lastDoneAt)}. Your Clock backups still ring unless you switch them off there.`, { up: true });
+    } else if (state.ringingSince && now - state.ringingSince < RING_MAX_AGE) startRinging();
+    else if (!a.time) showQuiet(...(QUIET[a.reason] || QUIET.none));
+    else ring({ key, scheduledAt: Math.min(now, atTime(key, a.time)) }); // sound needs one tap first (iPhone); the gate asks
+  } else if (state.ringingSince && now - state.ringingSince < RING_MAX_AGE) {
+    startRinging();
+  } else if (state.alarmAt && now >= state.alarmAt && now - state.alarmAt < RING_MAX_AGE) {
+    ring({ key: state.armKey || todayKey(), scheduledAt: state.practice ? null : state.alarmAt });
+  } else if (state.alarmAt && now < state.alarmAt) {
+    show('armed'); updateArmed();
+    showGate('TAP TO KEEP YOUR ALARM ON', 'alarmMe restarted. iPhone needs one tap before it can make sound later.');
+  } else {
+    state.alarmAt = null; state.ringingSince = null; save();
+    show('setup');
+  }
+  setInterval(tick, 1000);
+  tick();
+  // Offline copy of every app file (sw.js), so alarmMe opens and rings with no internet.
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+boot();

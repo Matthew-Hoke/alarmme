@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="alarmMe">
+<meta name="theme-color" content="#0a0a0b">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<title>alarmMe</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="motion.css">
+</head>
+<body>
+
+<main id="setup" class="screen">
+
+  <!-- TODAY: lock-screen status, the next alarm, that day's classes, streak, lock in. One screen. -->
+  <section id="tab-today" class="tabpanel">
+    <div class="previewTag">Preview · not the live alarm</div>
+    <header class="top">
+      <div class="logo">alarm<span>Me</span></div>
+      <div id="now" class="now">--:--</div>
+    </header>
+    <button id="lockChip" type="button" class="statusChip" data-state="setup">
+      <span class="dot" aria-hidden="true"></span><span id="lockChipText">Lock-screen alarm: set up</span><span class="chev" aria-hidden="true">›</span>
+    </button>
+    <div class="nextBlock">
+      <div class="kicker">Next alarm</div>
+      <label class="bigTime" for="onceTime">
+        <span id="nextTime">--:--</span>
+        <input id="onceTime" type="time" aria-label="Change just this alarm">
+      </label>
+      <div class="nextInfo"><span id="nextInfo"></span> <button id="onceUndo" type="button" class="linkBtn hidden">Undo</button></div>
+    </div>
+    <button id="dayCard" type="button" class="dayCard">
+      <span id="dayLabel" class="kicker lime">Classes</span>
+      <span id="dayClasses" class="classList"></span>
+    </button>
+    <div class="tiles">
+      <div class="tile"><span class="tileLabel">First-alarm streak</span><span id="tileStreak" class="tileValue">0 days</span></div>
+      <div class="tile"><span id="tileSemesterLabel" class="tileLabel">Semester</span><span id="tileSemester" class="tileValue">–</span></div>
+    </div>
+    <button id="arm" class="lockIn">Lock in for tonight</button>
+  </section>
+
+  <!-- WEEK: the 7-day schedule, worked out from your classes -->
+  <section id="tab-week" class="tabpanel hidden">
+    <header class="tabHead"><h1>Week</h1><span id="weekSummary" class="headNote"></span></header>
+    <label class="inline">Wake up
+      <select id="ready" aria-label="Minutes before your first class">
+        <option value="30">30 min</option><option value="45">45 min</option><option value="60">1 hour</option>
+        <option value="75">1 h 15</option><option value="90">1 h 30</option><option value="120">2 hours</option>
+      </select>
+      before my first class
+    </label>
+    <div id="weekRows" class="rows"></div>
+    <button id="resetWeek" type="button" class="ghost small">Use class times for every day</button>
+    <p id="weekNext" class="note"></p>
+  </section>
+
+  <!-- CLASSES: the semester, classes and breaks. Set once. -->
+  <section id="tab-classes" class="tabpanel hidden">
+    <header class="tabHead"><h1>Classes</h1><span id="semSummary" class="headNote"></span></header>
+    <section class="card">
+      <h2>Semester</h2>
+      <div class="row">
+        <label class="field">First day<input id="semStart" type="date"></label>
+        <label class="field">Last day<input id="semEnd" type="date"></label>
+      </div>
+      <p class="note">No alarms before the first day or after the last.</p>
+    </section>
+    <section class="card">
+      <h2>Your classes</h2>
+      <div id="classRows" class="rows classRows"></div>
+      <p id="noClasses" class="empty">No classes yet.</p>
+      <button id="addClass" type="button" class="big">+ Add a class</button>
+    </section>
+    <section class="card">
+      <h2>Breaks <em>no alarms</em></h2>
+      <div id="breakRows"></div>
+      <div class="row">
+        <label class="field">From<input id="breakFrom" type="date"></label>
+        <label class="field">To<input id="breakTo" type="date"></label>
+      </div>
+      <button id="breakAdd" type="button" class="ghost small">Add break</button>
+    </section>
+  </section>
+
+  <!-- SETTINGS: you, how it turns off, the lock-screen setup -->
+  <section id="tab-settings" class="tabpanel hidden">
+    <header class="tabHead"><h1>Settings</h1></header>
+    <section class="card lockCard">
+      <h2>Lock-screen alarm</h2>
+      <div id="lockStatus" class="lockStatus" data-state="setup"><span class="dot" aria-hidden="true"></span><span id="lockStatusText"></span></div>
+      <p class="note">iPhone only lets its own Clock app ring while the phone is locked. Clock rings, and when you stop it a Shortcut opens alarmMe, which won't go quiet until you pass the check. Four steps, once a semester.</p>
+      <button id="openLock" type="button" class="big">Set up</button>
+    </section>
+    <label class="field">Your name (optional, said in the morning)
+      <input id="name" autocomplete="given-name" autocapitalize="words" placeholder="Your name" maxlength="24">
+    </label>
+    <section class="card">
+      <h2>Turning it off</h2>
+      <div id="stopWith" class="seg">
+        <button type="button" data-v="type">Type check</button>
+        <button type="button" data-v="hops">Camera + 3 hops</button>
+      </div>
+      <p id="stopNote" class="note"></p>
+      <div id="poseStatus" class="status hidden">Hop checker: loading…</div>
+      <div class="row">
+        <label class="field">Loudest
+          <select id="sirenMax"><option value="2">Loud</option><option value="3">Louder</option><option value="4">Max</option></select>
+        </label>
+        <label class="field">Loudest after
+          <select id="ramp"><option value="20">20 sec</option><option value="40">40 sec</option><option value="90">90 sec</option></select>
+        </label>
+      </div>
+      <p class="note">There is no snooze. The only ways out are the check above, or an emergency stop (hold 5 seconds) that doesn't count toward your streak.</p>
+      <button id="test" class="ghost">Try it now (rings in 10 sec)</button>
+    </section>
+    <section class="card">
+      <h2>Or keep alarmMe open</h2>
+      <p class="note">Tap <b>Lock in for tonight</b> on Today and leave the phone on, plugged in, with alarmMe on screen. It rings by itself at the next alarm, with no Shortcut needed.</p>
+    </section>
+    <button id="wipe" class="hold wipe"><span class="fill"></span><span class="label">Hold 3 seconds to delete all alarmMe data</span></button>
+    <p id="wipeNote" class="note"></p>
+  </section>
+
+  <nav id="tabbar" class="tabbar" aria-label="alarmMe sections">
+    <span id="tabInk" class="tabInk" aria-hidden="true"></span>
+    <button type="button" data-tab="today" class="on"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="7.5"/><path d="M12 9v4l2.5 2M5 4.5L3 6.5M19 4.5l2 2"/></svg><span>Today</span></button>
+    <button type="button" data-tab="week"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg><span>Week</span></button>
+    <button type="button" data-tab="classes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h6a2 2 0 0 1 2 2V20a2 2 0 0 0-2-2H4zM20 5.5h-6a2 2 0 0 0-2 2V20a2 2 0 0 1 2-2h6z"/></svg><span>Classes</span></button>
+    <button type="button" data-tab="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg><span>Settings</span></button>
+  </nav>
+</main>
+
+<!-- Sheet: add or edit a class -->
+<div id="classSheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="classFormTitle">
+  <div class="sheetBox">
+    <div class="grabber" aria-hidden="true"></div>
+    <header class="sheetHead"><h2 id="classFormTitle">Add a class</h2><button type="button" class="sheetClose" data-close>Cancel</button></header>
+    <label class="field">Class<input id="className" maxlength="40" autocapitalize="words" placeholder="Calc II"></label>
+    <div class="field">Days<div id="classDays" class="dayPick"></div></div>
+    <div class="row">
+      <label class="field">Starts<input id="classTime" type="time" value="09:00"></label>
+      <label class="field">Room (optional)<input id="classPlace" maxlength="30" placeholder="Math 204"></label>
+    </div>
+    <p id="classNote" class="note warnNote hidden"></p>
+    <button id="classSave" type="button" class="big">Add class</button>
+    <button id="classDelete" type="button" class="ghost small danger hidden">Delete class</button>
+  </div>
+</div>
+
+<!-- Sheet: the lock-screen setup, four steps -->
+<div id="lockSheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="lockTitle">
+  <div class="sheetBox">
+    <div class="grabber" aria-hidden="true"></div>
+    <header class="sheetHead"><h2 id="lockTitle">Lock-screen alarm</h2><button type="button" class="sheetClose" data-close>Done</button></header>
+    <div class="progress" aria-hidden="true"><span id="lockBar"></span></div>
+    <ol class="lockSteps">
+      <li id="stepClasses" class="lockStep">
+        <span class="stepDot" aria-hidden="true"></span>
+        <div class="stepBody">
+          <h3>Add your classes</h3>
+          <p id="stepClassesText" class="note"></p>
+          <button id="goClasses" type="button" class="ghost small stepBtn">Go to Classes</button>
+        </div>
+      </li>
+      <li id="stepClock" class="lockStep">
+        <span class="stepDot" aria-hidden="true"></span>
+        <div class="stepBody">
+          <h3>Make these Clock alarms</h3>
+          <p class="note">In <b>Clock</b>: tap <b>+</b>, set the time, set <b>Repeat</b> to the days shown, turn <b>Snooze</b> off. Make the backups too. Then <b>Settings › Sounds &amp; Haptics</b>: volume all the way up.</p>
+          <ul id="clockList" class="clockList"></ul>
+          <p id="clockChanged" class="note warnNote hidden">Your alarm times changed since you made these. Update them in Clock.</p>
+          <button id="clockDone" type="button" class="ghost small stepBtn">I made them</button>
+        </div>
+      </li>
+      <li id="stepShortcut" class="lockStep">
+        <span class="stepDot" aria-hidden="true"></span>
+        <div class="stepBody">
+          <h3>Add the Shortcut</h3>
+          <p class="note"><b>Shortcuts › Automation › + › Alarm › Is Stopped › Any › Run Immediately</b>. Add <b>Set Volume</b> (100%), then <b>Open URLs</b> with your link:</p>
+          <div class="copyRow"><input id="wakeLink" readonly aria-label="Your alarmMe link"><button id="copyLink" type="button" class="copy">Copy</button></div>
+          <p id="linkStale" class="note warnNote hidden">You changed your schedule or settings after copying this link. Copy it again and paste it into the Shortcut's Open URLs.</p>
+          <button id="shortcutDone" type="button" class="ghost small stepBtn">I added it</button>
+        </div>
+      </li>
+      <li id="stepTest" class="lockStep">
+        <span class="stepDot" aria-hidden="true"></span>
+        <div class="stepBody">
+          <h3>Test it</h3>
+          <p class="note">Set a Clock alarm for 1 minute from now, lock the phone, and stop the alarm when it rings. alarmMe opens: tap once and pass the check. This step ticks itself.</p>
+          <p id="stepTestText" class="status"></p>
+        </div>
+      </li>
+    </ol>
+    <p id="standaloneNote" class="note warnNote hidden">You're in the Home Screen copy of alarmMe. Morning alarms open in Safari, which keeps its own copy: the test result and your streak show up there. Your link keeps your schedule the same in both.</p>
+  </div>
+</div>
+
+<main id="armed" class="screen hidden">
+  <div class="armedWrap">
+    <div id="armedNow" class="bigclock">--:--</div>
+    <div id="armedInfo" class="armedInfo"></div>
+    <div id="armedClass" class="armedClass hidden"></div>
+    <div id="armedWarn" class="armedWarn hidden"></div>
+  </div>
+  <button id="disarm" class="hold"><span class="fill"></span><span class="label">Hold to cancel the alarm</span></button>
+</main>
+
+<main id="ringing" class="screen hidden">
+  <div class="ringWrap">
+    <div class="wake">WAKE UP</div>
+    <div id="ringNow" class="ringNow">--:--</div>
+    <div id="ringClass" class="ringClass hidden"><small id="ringClassLabel">First class</small><div id="ringClassText"></div></div>
+    <div id="caption" class="caption" aria-live="polite"></div>
+  </div>
+  <button id="imup" class="ringBtn">I'm up</button>
+  <p id="ringHelp" class="ringHelp"></p>
+  <button id="sosRing" class="hold sos"><span class="fill"></span><span class="label">Emergency stop: hold 5 seconds</span></button>
+</main>
+
+<main id="challenge" class="screen hidden">
+  <div class="stage">
+    <canvas id="view" width="480" height="640"></canvas>
+    <div id="hopCount" class="hopCount">0/3</div>
+  </div>
+  <div id="coach" class="coach">Starting camera…</div>
+  <div class="steps"><span id="stepStand">Stand</span><span id="stepHop">3 hops</span></div>
+  <div class="row">
+    <button id="flip" class="ghost small">Switch camera</button>
+    <button id="retry" class="ghost small hidden">Try camera again</button>
+  </div>
+  <button id="sosHop" class="hold sos"><span class="fill"></span><span class="label">Emergency stop: hold 5 seconds</span></button>
+  <video id="cam" playsinline muted autoplay></video>
+</main>
+
+<main id="confirm" class="screen hidden">
+  <div class="typeBox">
+    <div class="kicker lime">Wake-up check</div>
+    <h1 class="typeAsk">Type this to turn it off</h1>
+    <div id="typeTarget" class="typeTarget"></div>
+    <input id="typeInput" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" placeholder="Tap here and type it">
+    <div class="typeHint">The alarm goes quiet while you type. Stop typing and it comes back.</div>
+  </div>
+  <button id="sosType" class="hold sos"><span class="fill"></span><span class="label">Emergency stop: hold 5 seconds</span></button>
+</main>
+
+<main id="done" class="screen hidden">
+  <svg id="doneCheck" class="doneCheck" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="28"/><path d="M19 33l9 9 17-18"/></svg>
+  <h1 id="doneTitle" class="doneTitle">You're up.</h1>
+  <div id="badge" class="badge hidden"></div>
+  <p id="doneInfo" class="doneInfo"></p>
+  <section class="card">
+    <h2 id="doneLabel">Today's classes</h2>
+    <div id="doneClasses" class="classList"></div>
+  </section>
+  <div id="streak" class="streak hidden"></div>
+  <button id="ringAnyway" class="ghost hidden">Ring anyway (practice run)</button>
+  <button id="back" class="big">Done</button>
+</main>
+
+<div id="gate" class="gate hidden">
+  <div>
+    <div id="gateTitle" class="gateTitle">Tap anywhere</div>
+    <div id="gateText" class="gateText"></div>
+  </div>
+</div>
+
+<audio id="player" playsinline preload="auto"></audio>
+<script type="module" src="app.js"></script>
+</body>
+</html>

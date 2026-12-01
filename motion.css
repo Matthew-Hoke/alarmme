@@ -1,0 +1,127 @@
+/* motion.css: how alarmMe moves and feels. Springy presses, ripples, a sliding tab indicator,
+   sheets that rise while the page behind recedes, a check mark that draws itself.
+   Solid colours only (no opacity greys). Everything calms down under "Reduce Motion" (bottom). */
+:root { --spring: cubic-bezier(.34, 1.56, .64, 1); --out: cubic-bezier(.22, 1, .36, 1); }
+
+/* ---------------------------------------------------------------- press feedback */
+.big, .ghost, .lockIn, .ringBtn, .copy, .chipBtn, .seg button, .dayPick button, .classRow, .tabbar button,
+.chipDel, .statusChip, .dayCard, .sheetClose, .toggle {
+  position: relative; overflow: hidden; isolation: isolate;
+  transition: transform .26s var(--spring), background-color .22s var(--out), color .22s var(--out),
+    border-color .22s var(--out), box-shadow .3s var(--out);
+}
+.big:active, .ghost:active, .lockIn:active, .ringBtn:active, .copy:active, .chipBtn:active, .seg button:active,
+.dayPick button:active, .classRow:active, .chipDel:active, .statusChip:active, .dayCard:active, .sheetClose:active { transform: scale(.96); }
+.tabbar button:active svg { transform: scale(.86); }
+.ripple { position: absolute; border-radius: 50%; pointer-events: none; z-index: -1; transform: scale(0); background: #34363c; animation: ripple .6s var(--out) forwards; }
+.big .ripple, .lockIn .ripple, .copy .ripple, .seg button.on .ripple, .dayPick button.on .ripple, .ringBtn .ripple { background: #f0ffb0; }
+@keyframes ripple { 70% { opacity: 1; } to { transform: scale(2.4); opacity: 0; } }
+
+/* the main lime button has a slow sheen so it reads as "the" button */
+.lockIn, #openLock.big {
+  background: linear-gradient(100deg, #d6f74a 0%, #d6f74a 40%, #efff9c 50%, #d6f74a 60%, #d6f74a 100%);
+  background-size: 260% 100%; animation: sheen 4.5s var(--out) infinite;
+}
+@keyframes sheen { 0%, 55% { background-position: 100% 0; } 100% { background-position: 0% 0; } }
+
+/* ---------------------------------------------------------------- tabs and screens */
+.tabInk { position: absolute; top: 6px; left: 6px; height: 50px; width: calc((100% - 12px) / 4); border-radius: 16px; background: #1e2312; transition: transform .45s var(--spring); z-index: 0; }
+.tabbar button { z-index: 1; background: transparent; }
+.tabbar button svg { transition: transform .35s var(--spring); }
+.tabbar button.on svg { transform: translateY(-1px) scale(1.08); }
+.tabpanel.enter { animation: tabIn .34s var(--out); }
+@keyframes tabIn { from { opacity: 0; transform: translateY(12px); } }
+.screen.enter { animation: screenIn .42s var(--out); }
+@keyframes screenIn { from { opacity: 0; transform: scale(.98); } }
+
+/* ---------------------------------------------------------------- lock-screen status */
+.statusChip { display: flex; align-items: center; gap: 10px; align-self: stretch; background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 10px 14px; font-size: 15px; font-weight: 700; color: var(--text); text-align: left; }
+.statusChip .chev { margin-left: auto; color: var(--muted); font-size: 20px; line-height: 1; }
+.statusChip[data-state="stale"], .statusChip[data-state="setup"] { border-color: #4a3a12; }
+.statusChip .dot, .lockStatus .dot { position: relative; width: 10px; height: 10px; flex: 0 0 10px; border-radius: 50%; background: var(--warn); }
+.statusChip[data-state="ready"] .dot, .lockStatus[data-state="ready"] .dot { background: var(--accent); }
+.statusChip[data-state="ready"] .dot::after, .lockStatus[data-state="ready"] .dot::after {
+  content: ''; position: absolute; inset: 0; border-radius: 50%; background: var(--accent); animation: ping 2.2s var(--out) infinite;
+}
+@keyframes ping { from { transform: scale(1); opacity: .9; } 70%, to { transform: scale(2.6); opacity: 0; } }
+.lockStatus { display: flex; align-items: center; gap: 10px; font-size: 17px; font-weight: 800; }
+.lockCard .note { margin: 0; }
+#nextTime.tick { animation: tick .5s var(--spring); }
+@keyframes tick { from { transform: translateY(10px) scale(.96); opacity: .15; } }
+
+/* ---------------------------------------------------------------- toggles, day picks, rows */
+.toggle::after { transition: transform .38s var(--spring), background-color .2s var(--out); }
+.toggle:active::after { transform: scale(.86); }
+.toggle[aria-pressed="true"]:active::after { transform: translateX(20px) scale(.86); }
+.dayPick button.pop { animation: pop .34s var(--spring); }
+@keyframes pop { 0% { transform: scale(.82); } 100% { transform: scale(1); } }
+.classRow { justify-content: space-between; }
+.classRow::after { content: '\203A'; color: var(--muted); font-size: 22px; line-height: 1; }
+.rows > * { animation: rowIn .36s var(--out) both; }
+.rows > *:nth-child(2) { animation-delay: .03s; }
+.rows > *:nth-child(3) { animation-delay: .06s; }
+.rows > *:nth-child(4) { animation-delay: .09s; }
+.rows > *:nth-child(5) { animation-delay: .12s; }
+.rows > *:nth-child(6) { animation-delay: .15s; }
+.rows > *:nth-child(7) { animation-delay: .18s; }
+@keyframes rowIn { from { opacity: 0; transform: translateY(8px); } }
+.danger { color: #ff8a8a; border-color: #4a1d24; }
+
+/* ---------------------------------------------------------------- sheets (iOS style) */
+#setup { transition: transform .45s var(--out), filter .45s var(--out), border-radius .45s var(--out); transform-origin: 50% 0; }
+body.sheetOpen #setup { transform: scale(.93) translateY(12px); filter: brightness(.42); border-radius: 24px; overflow: hidden; height: 100dvh; }
+body.sheetOpen { background: #000000; }
+.sheet { position: fixed; inset: 0; z-index: 20; display: flex; align-items: flex-end; justify-content: center; pointer-events: none; }
+.sheet.open { pointer-events: auto; }
+.sheetBox {
+  width: 100%; max-width: 560px; max-height: 90dvh; overflow-y: auto; overscroll-behavior: contain;
+  background: var(--panel); border: 1px solid var(--line); border-bottom: 0; border-radius: 28px 28px 0 0;
+  padding: 8px 18px calc(env(safe-area-inset-bottom) + 20px); display: flex; flex-direction: column; gap: 12px;
+  transform: translateY(105%); transition: transform .5s var(--out);
+}
+.sheet.open .sheetBox { transform: translateY(0); }
+.grabber { width: 40px; height: 5px; border-radius: 3px; background: #3a3a42; align-self: center; margin-bottom: 2px; flex: 0 0 auto; }
+.sheetHead { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.sheetHead h2 { margin: 0; font-size: 24px; font-weight: 800; }
+.sheetClose { background: var(--panel2); border: 1px solid var(--line); color: var(--accent); font-weight: 800; border-radius: 999px; padding: 9px 16px; font-size: 15px; flex: 0 0 auto; }
+
+/* ---------------------------------------------------------------- lock-screen setup steps */
+.progress { height: 6px; border-radius: 3px; background: var(--panel2); overflow: hidden; flex: 0 0 auto; }
+.progress span { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 3px; transition: width .7s var(--spring); }
+.lockSteps { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; }
+.lockStep { display: flex; gap: 14px; padding: 14px 0; border-top: 1px solid var(--line); }
+.lockStep:first-child { border-top: 0; }
+.stepDot { position: relative; flex: 0 0 28px; width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--dim); margin-top: 1px; transition: background-color .3s var(--out), border-color .3s var(--out); }
+.stepDot::after { content: ''; position: absolute; left: 8px; top: 4px; width: 7px; height: 12px; border: solid var(--accent-ink); border-width: 0 3px 3px 0; transform: rotate(45deg) scale(0); transition: transform .4s var(--spring); }
+.lockStep.done .stepDot { background: var(--accent); border-color: var(--accent); }
+.lockStep.done .stepDot::after { transform: rotate(45deg) scale(1); }
+.lockStep.warn .stepDot { border-color: var(--warn); }
+.lockStep.current .stepDot { border-color: var(--accent); animation: ringPulse 1.8s var(--out) infinite; }
+@keyframes ringPulse { 0% { box-shadow: 0 0 0 0 #d6f74a; } 70%, 100% { box-shadow: 0 0 0 9px #1b1c1f; } }
+.stepBody { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.stepBody h3 { margin: 2px 0 0; font-size: 18px; }
+.lockStep.done h3, .lockStep.done .stepBtn { color: var(--muted); }
+
+/* ---------------------------------------------------------------- ringing, typing, done */
+.ringBtn { animation: breathe 1.7s ease-in-out infinite; }
+@keyframes breathe { 0%, 100% { box-shadow: 0 0 0 0 #d6f74a; transform: scale(1); } 50% { box-shadow: 0 0 0 10px #d6f74a; transform: scale(1.02); } }
+.typeTarget .pop { display: inline-block; animation: pop .3s var(--spring); }
+.doneCheck { width: 72px; height: 72px; margin-top: 8px; fill: none; stroke: var(--accent); stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; flex: 0 0 auto; }
+.doneCheck circle { stroke-dasharray: 176; stroke-dashoffset: 176; }
+.doneCheck path { stroke-dasharray: 44; stroke-dashoffset: 44; }
+.doneCheck.draw circle { animation: draw .6s var(--out) forwards; }
+.doneCheck.draw path { animation: draw .45s var(--out) .45s forwards; }
+.doneCheck.stop { stroke: var(--muted); }
+@keyframes draw { to { stroke-dashoffset: 0; } }
+.badge { animation: pop .4s var(--spring) .5s both; }
+.hold.wipe.holding .fill { background: #6a2430; }
+
+/* ---------------------------------------------------------------- Reduce Motion */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+  .hold.holding .fill { transition-duration: var(--hold, 1.5s) !important; }
+}
+
+/* a gentle shake when a form needs fixing */
+.shake { animation: shake .4s var(--out); }
+@keyframes shake { 20% { transform: translateX(-6px); } 40% { transform: translateX(6px); } 60% { transform: translateX(-4px); } 80% { transform: translateX(3px); } }
