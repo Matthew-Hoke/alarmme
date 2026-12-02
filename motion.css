@@ -11,7 +11,7 @@
     border-color .22s var(--out), box-shadow .3s var(--out);
 }
 .big:active, .ghost:active, .ringBtn:active, .copy:active, .chipBtn:active, .seg button:active,
-.dayPick button:active, .classRow:active, .chipDel:active, .statusChip:active, .weekCard:active, .wxCard:active, .sheetClose:active, .dayChips button:active { transform: scale(.97); }
+.dayPick button:active, .classRow:active, .chipDel:active, .statusChip:active, .weekCard:active, .wxCard:active, .sheetClose:active, .dayChips button:active, .themePick button:active { transform: scale(.97); }
 .tabbar button:active svg { transform: scale(.86); }
 .ripple { position: absolute; border-radius: 50%; pointer-events: none; z-index: -1; transform: scale(0); background: #262a2f; animation: ripple .6s var(--out) forwards; }
 .big .ripple, .copy .ripple, .seg button.on .ripple, .dayPick button.on .ripple, .ringBtn .ripple { background: #f0ffb0; }
@@ -138,3 +138,5 @@ body.sheetOpen { background: #000000; }
 @keyframes setFlash { 0% { border-color: #d6f74a; box-shadow: 0 0 0 3px #161b07; } 100% { border-color: #22262a; box-shadow: 0 0 0 0 #060708; } }
 .wxCard.arrive .wxMain { animation: tabIn .5s var(--out); }
 .wxResults button { animation: rowIn .3s var(--out) both; }
+.readMore[open] .readStory, .readMore[open] .readFoot { animation: tabIn .4s var(--out); }
+.readCard.turn .readQuote, .readCard.turn .readWho, .readCard.turn .readPractice { animation: tabIn .45s var(--out); }

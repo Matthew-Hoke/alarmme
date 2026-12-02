@@ -11,6 +11,7 @@
   --ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
   --display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display", "Segoe UI", Roboto, sans-serif;
   --mono: ui-monospace, "SF Mono", "Cascadia Mono", "Cascadia Code", Consolas, Menlo, monospace;
+  --serif: ui-serif, "New York", "Iowan Old Style", Georgia, "Times New Roman", serif;
   --radius: 18px;
   --tabbar: calc(64px + env(safe-area-inset-bottom));
 }
@@ -148,6 +149,28 @@ button:focus-visible { outline: 1.5px solid var(--accent); outline-offset: 2px; 
 .wxCard.empty .wxIcon { stroke: var(--accent); }
 .wxCard.empty .wxTemp { display: none; }
 .wxCard.stale .wxTemp, .wxCard.stale .wxText { color: var(--muted); }
+
+/* the morning reading: the quote set like a line from an old book; the story opens on a tap */
+.readCard { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 13px 16px 10px; display: flex; flex-direction: column; gap: 8px; }
+.readQuote { margin: 6px 0 0; position: relative; padding-left: 20px; font: italic 400 20px/1.45 var(--serif); color: var(--text); text-wrap: pretty; }
+.readQuote::before { content: '\201C'; position: absolute; left: -2px; top: -6px; font: 400 40px/1 var(--serif); color: var(--accent); }
+.readWho { font: 500 11.5px/1.4 var(--mono); letter-spacing: .05em; color: var(--muted); padding-left: 20px; }
+.readPractice { font: 300 26px/1.15 var(--display); letter-spacing: -.3px; margin-top: 4px; }
+.readCard.practice .readQuote { font: 400 17px/1.5 var(--ui); padding-left: 0; }
+.readCard.practice .readQuote::before { content: none; }
+.readCard.practice .readWho { padding-left: 0; }
+.readMore { border-top: 1px solid var(--line); margin-top: 4px; }
+.readMore summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; padding: 12px 0 4px; font: 500 11px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--accent); }
+.readMore summary::-webkit-details-marker { display: none; }
+.readMore summary::after { content: '\203A'; font: 300 22px/1 var(--ui); color: var(--accent); transform: rotate(90deg); transition: transform .3s var(--spring, ease); }
+.readMore[open] summary::after { transform: rotate(-90deg); }
+.readStory { margin: 8px 0 0; font: 400 16px/1.62 var(--ui); color: #d6d1c6; -webkit-user-select: text; user-select: text; }
+.readFoot { margin: 10px 0 4px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 14px; font-size: 12.5px; color: var(--muted); }
+.readLink { color: var(--accent); text-decoration: none; font-weight: 600; }
+.readNext { align-self: flex-start; font-size: 14px; padding: 6px 0 4px; }
+.themePick { display: flex; flex-wrap: wrap; gap: 6px; }
+.themePick button { background: var(--bg); border: 1px solid var(--line); color: var(--muted); border-radius: 999px; padding: 10px 14px; font: 600 11px var(--mono); letter-spacing: .06em; text-transform: uppercase; }
+.themePick button.on { background: var(--accent-deep); color: var(--accent); border-color: var(--accent); }
 
 /* the next 7 days: a tap opens Week */
 .weekCard { text-align: left; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 13px 12px 12px; display: flex; flex-direction: column; gap: 10px; color: var(--text); width: 100%; }

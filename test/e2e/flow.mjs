@@ -145,6 +145,20 @@ try {
   ok('my location, rounded to 0.1° before it goes out', fUrl.includes('latitude=39.8&longitude=-89.7&'), fUrl);
   ok('in °F again', fUrl.includes('temperature_unit=fahrenheit'));
 
+  // ---- the morning reading
+  const rq = (sel) => js(`document.querySelector('${sel}').textContent`);
+  ok('Today has a morning reading', (await rq('#readCard .readQuote')).length > 20, await rq('#readCard .readQuote'));
+  ok('saying who and where it is from', /^(Marcus Aurelius|Seneca|Epictetus|David Goggins)[^·]* · \S/.test(await rq('#readCard .readWho')), await rq('#readCard .readWho'));
+  ok('the story starts closed', !(await js(`document.querySelector('#readCard .readMore').open`)));
+  await click('#readCard .readMore summary');
+  ok('a tap opens the story behind it', (await js(`document.querySelector('#readCard .readMore').open`)) && (await rq('#readCard .readStory')).length >= 150);
+  ok('Stoic readings link the full public-domain text', await js(`(() => { const c = document.getElementById('readCard'), a = c.querySelector('.readLink');
+    return /^David Goggins/.test(c.querySelector('.readWho').textContent) ? a.classList.contains('hidden')
+      : (a.href.startsWith('http://classics.mit.edu/') || a.href.startsWith('https://en.wikisource.org/')) && a.target === '_blank'; })()`));
+  const firstRead = await rq('#readCard .readQuote');
+  await click('#readCard .readNext');
+  ok('"Another one" gives a different reading', (await rq('#readCard .readQuote')) !== firstRead);
+
   await tabTo('classes');
   ok('tab indicator slid to Classes', (await js(`document.getElementById('tabInk').style.transform`)) === 'translateX(200%)');
   await type('semStart', await key(-7));
@@ -200,6 +214,15 @@ try {
 
   await tabTo('settings');
   await type('name', 'Alex');
+  check('five reading themes, Hope included', await js(`[...document.querySelectorAll('#readThemes button')].map((b) => b.textContent).join(',')`), 'Gratitude,Hunger,Angst,Sin,Hope');
+  check('from: Stoics, Goggins, Modern, Anime, all on', await js(`[...document.querySelectorAll('#readGroups button.on')].map((b) => b.textContent).join(',')`), 'Stoics,Goggins,Modern,Anime');
+  await js(`[...document.querySelectorAll('#readThemes button')].filter((b) => b.dataset.v !== 'sin').forEach((b) => b.click())`);
+  const themesOn = () => js(`[...document.querySelectorAll('#readThemes button.on')].map((b) => b.dataset.v)`);
+  check('reading themes: just Sin', await themesOn(), ['sin']);
+  await click('#readThemes [data-v="sin"]');
+  check('the last theme stays on', await themesOn(), ['sin']);
+  await js(`[...document.querySelectorAll('#readGroups button')].filter((b) => b.dataset.v !== 'anime').forEach((b) => b.click())`);
+  check('readings from anime only', await js(`[...document.querySelectorAll('#readGroups button.on')].map((b) => b.dataset.v)`), ['anime']);
   check('status after adding classes', await text('lockStatusText'), 'Lock-screen alarm: set up (1 of 4)');
   await click('#openLock');
   ok('lock-screen setup opens', await sheetOpen('lockSheet'));
@@ -224,6 +247,8 @@ try {
     const d = document.querySelector('#dial .sleepArc').getAttribute('d'), m = /in (\\d+) h/.exec(document.getElementById('nextIn').textContent);
     return m && Number(m[1]) >= 12 ? d === '' : d.startsWith('M');
   })()`));
+  check('the reading follows the themes you picked', await js(`document.querySelector('#readCard .readTheme').textContent`), 'Sin');
+  ok('and comes from anime (Vinland Saga or Fullmetal Alchemist on Sin)', /^(Thors|Edward Elric) · /.test(await js(`document.querySelector('#readCard .readWho').textContent`)), await js(`document.querySelector('#readCard .readWho').textContent`));
   ok('the weather card gives the forecast at the alarm', /^At your .+ alarm\d+°/.test(await text('wxWake')), await text('wxWake'));
   ok('no Lock in button on Today', !(await js(`!!document.querySelector('#tab-today #arm, #tab-today .lockIn')`)));
   ok('Lock in for tonight is in Settings', await js(`!!document.querySelector('#tab-settings #arm')`));
@@ -307,13 +332,14 @@ try {
   check('practice badge', await text('badge'), 'Practice run');
   check('siren stopped', await js(`document.getElementById('player').paused`), true);
   ok('today\'s classes on the done screen', (await text('doneClasses')).includes('Calc II'));
+  check('the same morning reading once you are up', await js(`document.querySelector('#doneRead .readQuote').textContent`), await js(`document.querySelector('#readCard .readQuote').textContent`));
   ok('and the weather for getting out the door', (await js(visible('doneWx'))) && /^\d+°$/.test(await text('doneWxTemp')), await text('doneWxTemp'));
   await click('#back');
   check('the test shows in Recent alarms', await js(`document.querySelector('#recentList .recentRow .tag').textContent`), 'Test');
 
   // ---- 3. offline
   await js(`navigator.serviceWorker.ready.then(() => true)`);
-  await until(`caches.keys().then((k) => k.includes('alarmme-shell-v5'))`, 10000, 'the offline cache');
+  await until(`caches.keys().then((k) => k.includes('alarmme-shell-v7'))`, 10000, 'the offline cache');
   await new Promise((r) => server.close(r));
   server.closeAllConnections?.();
   errors.length = 0;

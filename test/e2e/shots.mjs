@@ -57,7 +57,9 @@ await js(`(() => {
 await send('Page.reload'); await sleep(1500);
 const tab = async (t) => { await js(`document.querySelector('#tabbar [data-tab="${t}"]').click()`); };
 await shot('1-today');
-await js(`window.scrollTo(0, 800)`); await shot('1c-today-scrolled'); await js(`window.scrollTo(0, 0)`);
+await js(`window.scrollTo(0, 800)`); await shot('1c-today-scrolled');
+await js(`(() => { const c = document.getElementById('readCard'); c.querySelector('.readMore').open = true; window.scrollTo(0, c.offsetTop - 60); })()`); await shot('1f-reading');
+await js(`document.querySelector('#readCard .readMore').open = false; window.scrollTo(0, 0)`);
 await js(`document.getElementById('openSet').click()`); await sleep(700); await shot('1d-set-sheet');
 await js(`document.querySelector('#setSheet .sheetClose').click()`); await sleep(600);
 await js(`document.getElementById('wxCard').click()`); await sleep(700); await shot('1e-weather-sheet');
@@ -67,6 +69,7 @@ await tab('classes'); await shot('3-classes');
 await js(`document.getElementById('addClass').click()`); await sleep(700); await shot('3b-class-sheet');
 await js(`document.querySelector('#classSheet .sheetClose').click()`); await sleep(600);
 await tab('settings'); await shot('4-settings');
+await js(`window.scrollTo(0, document.getElementById('readThemes').getBoundingClientRect().top + scrollY - 160)`); await shot('4d-settings-reading'); await js(`window.scrollTo(0, 0)`);
 await js(`document.getElementById('openLock').click()`); await sleep(700); await shot('4b-lock-sheet');
 await js(`document.getElementById('clockDone').click()`); await sleep(800); await shot('4c-lock-sheet-step2');
 await js(`document.querySelector('#lockSheet .sheetClose').click()`); await sleep(600);

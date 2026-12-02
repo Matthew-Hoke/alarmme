@@ -50,6 +50,7 @@
       </span>
       <span id="wxWake" class="wxWake"></span>
     </button>
+    <section id="readCard" class="readCard" aria-label="Morning reading"></section>
     <button id="weekCard" type="button" class="weekCard" aria-label="Open the weekly schedule">
       <span class="cardHead">
         <span class="lbl">Next 7 days</span>
@@ -128,6 +129,13 @@
       <div id="wxStatus" class="lockStatus" data-state="off"><span class="dot" aria-hidden="true"></span><span id="wxStatusText">Off</span></div>
       <p class="note">Shows the forecast for your alarm time. Uses Open-Meteo (free, no account) with a rough location; nothing else leaves the phone.</p>
       <button id="wxSettings" type="button" class="ghost small">Choose a place</button>
+    </section>
+    <section class="card">
+      <h2>Morning reading</h2>
+      <p class="note">A thought each morning, on Today and when you're up, each with the story behind it: the Stoics (in old public-domain translations), David Goggins, modern voices and myth (Camus' Sisyphus, Hermes, Nietzsche, Frankl, Mister Rogers, Bruce Lee…) and anime.</p>
+      <div class="field">Themes<div id="readThemes" class="themePick" role="group" aria-label="Reading themes"></div></div>
+      <div class="field">From<div id="readGroups" class="themePick" role="group" aria-label="Who the readings come from"></div></div>
+      <button id="readVoice" type="button" class="weekToggle" aria-pressed="true"><span class="switch" aria-hidden="true"></span><span>Read it in the good-morning voice</span></button>
     </section>
     <section class="card">
       <h2>Voice</h2>
@@ -342,6 +350,7 @@
     <div class="wxMain"><svg class="wxIcon" viewBox="0 0 24 24" aria-hidden="true"><path id="doneWxIcon" d=""/></svg><span id="doneWxTemp" class="wxTemp"></span><span class="wxWhat"><span id="doneWxText" class="wxText"></span><span id="doneWxHiLo" class="wxHiLo"></span></span></div>
     <p id="doneWxTip" class="note"></p>
   </section>
+  <section id="doneRead" class="readCard" aria-label="Morning reading"></section>
   <section class="card">
     <h2 id="doneLabel">Today's classes</h2>
     <div id="doneClasses" class="classList"></div>
@@ -357,6 +366,21 @@
     <div id="gateText" class="gateText"></div>
   </div>
 </div>
+
+<!-- One morning reading (Today and the done screen each get a copy): the quote, who said it,
+     and the story behind it, which opens on a tap. app.js fills it in. -->
+<template id="readTpl">
+  <div class="cardHead"><span class="lbl">Morning reading</span><span class="lbl lime readTheme"></span></div>
+  <div class="readPractice hidden"></div>
+  <blockquote class="readQuote"></blockquote>
+  <div class="readWho"></div>
+  <details class="readMore">
+    <summary>The story behind it</summary>
+    <p class="readStory"></p>
+    <p class="readFoot"><span class="readCredit"></span><a class="readLink" target="_blank" rel="noopener noreferrer">Read the full text ›</a></p>
+  </details>
+  <button type="button" class="linkBtn readNext">Another one ›</button>
+</template>
 
 <audio id="player" playsinline preload="auto"></audio>
 <script type="module" src="app.js"></script>

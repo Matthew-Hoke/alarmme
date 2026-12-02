@@ -1,12 +1,14 @@
 // app.js: alarmMe. A clean alarm for a semester of classes: set it up once, get up on the first alarm.
 // Screens: tabs (Today, Week, Classes, Settings) -> armed -> ringing -> check (type or camera) -> done.
 // Logic lives in tested modules: semester.js (schedule), link.js (wake link), why.js (typing check),
-// hop.js (camera check), sounds.js (the alarm song), weather.js (the forecast), clock.js (the dial).
+// hop.js (camera check), sounds.js (the alarm song), weather.js (the forecast), clock.js (the dial),
+// quotes.js (the morning reading).
 // This file is the screens and the alarm itself.
 import { renderLevel, renderSilence, wavBlob, lineAt, LOOP, LINES, SR } from './sounds.js';
 import { makeDial } from './clock.js';
 import { cleanPlace, cleanUnit, cleanQuery, forecastUrl, geocodeUrl, parseGeocode, parseForecast, describe, ICONS, outlook,
   hourAt, weatherAt, dayOf, isDayAt, deg, spoken, MAX_AGE, TOO_OLD } from './weather.js';
+import { THEMES, THEME_NAMES, GROUPS, GROUP_NAMES, cleanReading, readingFor, spokenReading } from './quotes.js';
 import { standingCheck, HopCounter, MotionHopCounter, levelAt } from './hop.js';
 import { whyProgress } from './why.js';
 import { DAY_SHORT, DAY_LONG, WEEK_ORDER, dayKeyOf, dateOf, addDays, atTime, cleanSemester, cleanClass, classesOn,
@@ -30,7 +32,7 @@ const $ = (id) => document.getElementById(id);
 const KEY = 'alarmme.v1', LOG_KEY = 'alarmme.log';
 const safeJSON = (s) => { try { return JSON.parse(s); } catch { return null; } };
 const state = Object.assign(
-  { name: '', stopWith: 'type', ramp: 40, sirenMax: 4, facing: 'user', editedAt: 0, once: [], voice: '', lastSet: '', wx: null, wxUnit: '',
+  { name: '', stopWith: 'type', ramp: 40, sirenMax: 4, facing: 'user', editedAt: 0, once: [], voice: '', lastSet: '', wx: null, wxUnit: '', reading: null, readSkip: null,
     alarmAt: null, armKey: null, ringingSince: null, ringKey: null, scheduledAt: null,
     fromWake: false, practice: false, lastDoneAt: null,
     clockSig: '', linkAt: 0, shortcutDone: false, verifiedAt: 0 }, // lock-screen setup progress
@@ -39,6 +41,7 @@ state.sem = cleanSemester(state.sem);
 state.once = cleanOneOffs(state.once); // one-time alarms (an old single one-day change becomes a list of one)
 state.wx = cleanPlace(state.wx);        // where the weather is for (null: weather off)
 state.wxUnit = cleanUnit(state.wxUnit, navigator.language);
+state.reading = cleanReading(state.reading); // which themes, Goggins or not, read aloud or not
 function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch {} }
 // Any change to the schedule or settings: stamp it (so the wake link knows which copy is newer).
 function stamp() { state.editedAt = Date.now(); save(); updateLink(); }
@@ -230,7 +233,8 @@ const elapsed = () => (state.ringingSince ? Date.now() - state.ringingSince : 0)
 // What the phone says once you're up.
 function morningLine() {
   const n = spokenName(), c = ringFirst(), w = spoken(weather.usable(), Date.now(), todayKey());
-  return `Good morning${n ? `, ${n}` : ''}. It's ${fmtTime(Date.now())}.${w ? ` ${w}` : ''}${c ? ` ${c.name} is at ${fmtHM(c.time)}.` : ''}`;
+  const r = state.reading.voice ? spokenReading(todayReading()) : '';
+  return `Good morning${n ? `, ${n}` : ''}. It's ${fmtTime(Date.now())}.${w ? ` ${w}` : ''}${c ? ` ${c.name} is at ${fmtHM(c.time)}.` : ''}${r ? ` ${r}` : ''}`;
 }
 
 // ---------------------------------------------------------------- keep the screen on
@@ -529,6 +533,7 @@ function finishAlarm({ emergency = false, motion = false } = {}) {
   $('doneLabel').textContent = `${dayWord(key)}'s classes`;
   renderClassList($('doneClasses'), key, 'No classes.');
   renderDoneWx(emergency ? null : key);
+  renderReading($('doneRead'));
   $('ringAnyway').classList.add('hidden');
   show('done');
 }
@@ -544,6 +549,7 @@ function showQuiet(title, info, { up = false } = {}) {
   $('doneLabel').textContent = 'Today\'s classes';
   renderClassList($('doneClasses'), todayKey(), 'No classes today.');
   renderDoneWx(todayKey());
+  renderReading($('doneRead'));
   $('ringAnyway').classList.remove('hidden');
   show('done');
 }
@@ -614,7 +620,7 @@ const haptic = (() => {
     } catch {}
   };
 })();
-const PRESSABLE = '.big, .ghost, .ringBtn, .copy, .chipBtn, .seg button, .dayPick button, .dayChips button, .classRow, .tabbar button, .chipDel, .statusChip, .weekCard, .wxCard, .wxResults button, .sheetClose, .toggle';
+const PRESSABLE = '.big, .ghost, .ringBtn, .copy, .chipBtn, .seg button, .dayPick button, .dayChips button, .themePick button, .classRow, .tabbar button, .chipDel, .statusChip, .weekCard, .wxCard, .wxResults button, .sheetClose, .toggle';
 document.addEventListener('pointerdown', (e) => {
   const b = e.target.closest(PRESSABLE);
   if (!b || b.disabled) return;
@@ -781,11 +787,68 @@ function renderToday() {
   $('weekCardNote').textContent = prog.state === 'during' ? `Week ${prog.week} of ${prog.weeks}` : prog.state === 'before' ? `Starts ${fmtDate(state.sem.start)}` : 'Semester over';
   renderReadout();
   renderWeather();
+  renderReading($('readCard'));
   startClock();
   renderStrip(next);
   renderRecent();
 }
 $('nextRemove').addEventListener('click', () => { state.once = dropOneOff(state.once, $('nextRemove').dataset.day); setDoneText = ''; save(); renderTab(); });
+
+// ---------------------------------------------------------------- the morning reading
+// One reading a day (the same on Today and the done screen), from the themes you picked; "Another
+// one" moves on for the rest of the day. The story behind it opens on a tap.
+function todayReading() {
+  const skip = state.readSkip && state.readSkip.day === todayKey() ? Math.max(0, Math.min(999, Number(state.readSkip.n) || 0)) : 0;
+  return readingFor(todayKey(), state.reading, skip);
+}
+function renderReading(card, turn = false) {
+  if (!card.firstElementChild) {
+    card.append($('readTpl').content.cloneNode(true));
+    card.querySelector('.readNext').addEventListener('click', () => {
+      const n = state.readSkip && state.readSkip.day === todayKey() ? (Number(state.readSkip.n) || 0) + 1 : 1;
+      state.readSkip = { day: todayKey(), n };
+      save();
+      renderReading(card, true);
+    });
+  }
+  const q = todayReading(), get = (c) => card.querySelector(c);
+  if (card.dataset.id === q.id && !turn) return; // keep it as it is (and open, if you opened it)
+  card.dataset.id = q.id;
+  card.classList.toggle('practice', !!q.practice);
+  get('.readTheme').textContent = `${q.practice ? 'Practice · ' : ''}${THEME_NAMES[q.theme]}`;
+  get('.readPractice').textContent = q.practice || '';
+  get('.readPractice').classList.toggle('hidden', !q.practice);
+  get('.readQuote').textContent = q.quote;
+  get('.readWho').textContent = `${q.who} · ${q.source}`;
+  get('.readStory').textContent = q.story;
+  get('.readCredit').textContent = q.credit || (q.practice ? 'In our words, from his book' : '');
+  const link = get('.readLink');
+  if (q.url) link.href = q.url; else link.removeAttribute('href');
+  link.classList.toggle('hidden', !q.url);
+  if (turn) replay(card, 'turn');
+}
+// Two rows of chips: themes, and who the readings come from. At least one of each stays on.
+function renderReadSettings() {
+  for (const [boxId, key, all, names] of [['readThemes', 'themes', THEMES, THEME_NAMES], ['readGroups', 'groups', GROUPS, GROUP_NAMES]]) {
+    const box = $(boxId);
+    if (!box.children.length) {
+      for (const v of all) {
+        const b = el('button', '', names[v]);
+        b.type = 'button'; b.dataset.v = v;
+        b.addEventListener('click', () => {
+          const list = state.reading[key], on = list.includes(v);
+          if (on && list.length === 1) { replay(b, 'shake'); return; } // keep at least one
+          state.reading = cleanReading({ ...state.reading, [key]: on ? list.filter((x) => x !== v) : [...list, v] });
+          save(); renderReadSettings();
+        });
+        box.append(b);
+      }
+    }
+    for (const b of box.children) { const on = state.reading[key].includes(b.dataset.v); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }
+  }
+  $('readVoice').setAttribute('aria-pressed', String(state.reading.voice));
+}
+$('readVoice').addEventListener('click', () => { state.reading = cleanReading({ ...state.reading, voice: !state.reading.voice }); save(); renderReadSettings(); });
 
 // ---------------------------------------------------------------- weather
 // Open-Meteo, only once you pick a place (your location, or a town you search). The forecast is
@@ -1116,6 +1179,7 @@ function renderSettings() {
     : `Type a short line, like "I am up for ${state.sem.classes[0]?.name || 'Calc II'}". Small typos are fine.`;
   $('sirenMax').value = String(state.sirenMax);
   $('ramp').value = String(state.ramp);
+  renderReadSettings();
   renderVoices();
 }
 // The voice list, most natural first. "Best available" follows whatever voices the phone has.
@@ -1218,7 +1282,7 @@ $('copyLink').addEventListener('click', () => {
 function wipeAll() {
   for (const k of [KEY, LOG_KEY, WX_KEY]) localStorage.removeItem(k);
   weather.fc = null;
-  Object.assign(state, { name: '', stopWith: 'type', ramp: 40, sirenMax: 4, once: [], voice: '', lastSet: '', wx: null, wxUnit: cleanUnit('', navigator.language),
+  Object.assign(state, { name: '', stopWith: 'type', ramp: 40, sirenMax: 4, once: [], voice: '', lastSet: '', wx: null, wxUnit: cleanUnit('', navigator.language), reading: cleanReading(null), readSkip: null,
     sem: cleanSemester(null), editedAt: Date.now(),
     clockSig: '', linkAt: 0, shortcutDone: false, verifiedAt: 0 });
   save(); renderTab(); renderWeather();

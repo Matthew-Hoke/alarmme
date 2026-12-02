@@ -28,6 +28,17 @@ resetting. There is **no snooze**: it rings, louder and louder, until you pass a
   [Open-Meteo](https://open-meteo.com) (free, no account): alarmMe sends only the place rounded to
   about 10 km, never your name or schedule. The last forecast is kept on the phone, so it still shows
   with no internet. °F or °C in the same place.
+- **Morning reading**: a thought for the start of the day, on Today and on the screen you see once
+  you're up (the good-morning voice can read it too), on **gratitude**, **hunger** (drive and
+  discipline), **angst**, **sin** (doing wrong, and owning it) and **hope**. From the Stoics (Marcus
+  Aurelius, Seneca, Epictetus), David Goggins, modern voices and myth (Camus' Sisyphus, Hermes via
+  the Kybalion, Nietzsche, Dostoevsky, Frankl, Mister Rogers, Bruce Lee, Steve Jobs, Jocko Willink)
+  and anime (Gurren Lagann, Vinland Saga, Attack on Titan, Fullmetal Alchemist, One Piece, Naruto).
+  Tap **The story behind it** for what it's about, with a link to the full text where it's public
+  domain. The Stoic quotes are word for word from public-domain translations (George Long, Elizabeth
+  Carter, Richard Mott Gummere); modern and anime lines are short quotes, marked where translations
+  differ; the stories are written for alarmMe. Pick themes and sources in Settings › Morning
+  reading; **Another one** moves on for the day.
 - **The alarm**: a short original song with an AI voice singing over it ("Rise and shine, wake up
   now…"), louder and more chaotic each time round, with the words on screen. The singing is part of
   the sound itself; the phone's own voice only says good night and good morning, never over the
@@ -74,6 +85,7 @@ lock screen doesn't show a music player.
 | `why.js`, `hop.js` | Type check and camera check |
 | `clock.js` | The clock face: hands, the alarm hand, the sleep arc |
 | `weather.js` | The forecast from Open-Meteo: places, reading it, the weather at alarm time, advice |
+| `quotes.js` | The morning reading: the quotes, their sources and stories, one a day |
 | `song.js`, `sounds.js`, `vocals.js` | The alarm song: its notes and words, the music and the AI singer (a vocoder) |
 | `tools/make-vocals.mjs` | Makes `vocals.js`: says each sung word with Windows' built-in voice and keeps only its sound fingerprint |
 | `sw.js` | Offline copy of every app file |
