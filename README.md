@@ -29,7 +29,7 @@ resetting. There is **no snooze**: it rings, louder and louder, until you pass a
   about 10 km, never your name or schedule. The last forecast is kept on the phone, so it still shows
   with no internet. °F or °C in the same place.
 - **Morning reading**: a thought for the start of the day, on Today and on the screen you see once
-  you're up (the good-morning voice can read it too), on **gratitude**, **hunger** (drive and
+  you're up (when the alarm turns off, the voice reads it out, then says good morning), on **gratitude**, **hunger** (drive and
   discipline), **angst**, **sin** (doing wrong, and owning it) and **hope**. From the Stoics (Marcus
   Aurelius, Seneca, Epictetus), David Goggins, modern voices and myth (Camus' Sisyphus, Hermes via
   the Kybalion, Nietzsche, Dostoevsky, Frankl, Mister Rogers, Bruce Lee, Steve Jobs, Jocko Willink)

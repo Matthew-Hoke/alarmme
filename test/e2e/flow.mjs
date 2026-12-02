@@ -326,6 +326,9 @@ try {
   check('type check line', (await text('typeTarget')).trim(), 'I am up for Calc II');
   await type('typeInput', 'i am up for calc');
   ok('half typed: still on the check', await js(visible('confirm')));
+  // Write down what the phone's voice is asked to say (the words, in order).
+  await js(`(() => { window.__said = []; const speak = speechSynthesis.speak.bind(speechSynthesis);
+    speechSynthesis.speak = (u) => { window.__said.push(u.text); speak(u); }; })()`);
   await type('typeInput', 'i am up for calc ii');
   await until(visible('done'), 3000, 'the done screen');
   check('done title', await text('doneTitle'), "You're up, Alex.");
@@ -334,12 +337,26 @@ try {
   ok('today\'s classes on the done screen', (await text('doneClasses')).includes('Calc II'));
   check('the same morning reading once you are up', await js(`document.querySelector('#doneRead .readQuote').textContent`), await js(`document.querySelector('#readCard .readQuote').textContent`));
   ok('and the weather for getting out the door', (await js(visible('doneWx'))) && /^\d+°$/.test(await text('doneWxTemp')), await text('doneWxTemp'));
+  await until(`window.__said.length >= 2`, 20000, 'the voice after the alarm');
+  const said = await js(`window.__said`);
+  ok('once it turns off, the voice reads the quote first', said[0].startsWith(await js(`document.querySelector('#doneRead .readQuote').textContent.replace(/[…"]/g, '').trim().slice(0, 30)`)) && /(Thors|Edward Elric)\.$/.test(said[0]), said[0]);
+  ok('then says good morning', said[1].startsWith('Good morning, Alex. It\'s ') && said.length === 2, said.slice(1).join(' | '));
   await click('#back');
   check('the test shows in Recent alarms', await js(`document.querySelector('#recentList .recentRow .tag').textContent`), 'Test');
+  await tabTo('settings');
+  await click('#readVoice');
+  await js(`window.__said = []`);
+  await click('#voiceTest');
+  await until(`window.__said.length >= 1`, 5000, 'Hear it');
+  await sleep(1500);
+  ok('reading aloud off: just good morning', await js(`window.__said.length === 1 && window.__said[0].startsWith('Good morning')`), await js(`window.__said.join(' | ')`));
+  await click('#readVoice');
+  await js(`speechSynthesis.cancel()`);
+  await tabTo('today');
 
   // ---- 3. offline
   await js(`navigator.serviceWorker.ready.then(() => true)`);
-  await until(`caches.keys().then((k) => k.includes('alarmme-shell-v7'))`, 10000, 'the offline cache');
+  await until(`caches.keys().then((k) => k.includes('alarmme-shell-v8'))`, 10000, 'the offline cache');
   await new Promise((r) => server.close(r));
   server.closeAllConnections?.();
   errors.length = 0;

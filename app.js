@@ -223,18 +223,26 @@ const speech = {
       } catch { done(); }
     });
   },
-  stop() { if (this.ok) speechSynthesis.cancel(); },
+  run: 0, // bumped by stop(), so a queued next line knows it was cancelled
+  stop() { this.run++; if (this.ok) speechSynthesis.cancel(); },
 };
 if (speech.ok) speechSynthesis.addEventListener?.('voiceschanged', () => { speech.pickVoice(); if (tab === 'settings') renderVoices(); });
 
 // The class the alarm is getting you up for (null on a day with none).
 const ringFirst = () => (state.ringKey ? classesOn(state.sem, dateOf(state.ringKey).getDay())[0] || null : null);
 const elapsed = () => (state.ringingSince ? Date.now() - state.ringingSince : 0);
-// What the phone says once you're up.
+// What the phone says once you're up: today's reading first (unless you switched that off in
+// Settings), a short pause, then good morning with the time, the weather and your first class.
 function morningLine() {
   const n = spokenName(), c = ringFirst(), w = spoken(weather.usable(), Date.now(), todayKey());
-  const r = state.reading.voice ? spokenReading(todayReading()) : '';
-  return `Good morning${n ? `, ${n}` : ''}. It's ${fmtTime(Date.now())}.${w ? ` ${w}` : ''}${c ? ` ${c.name} is at ${fmtHM(c.time)}.` : ''}${r ? ` ${r}` : ''}`;
+  return `Good morning${n ? `, ${n}` : ''}. It's ${fmtTime(Date.now())}.${w ? ` ${w}` : ''}${c ? ` ${c.name} is at ${fmtHM(c.time)}.` : ''}`;
+}
+function sayMorning() {
+  speech.stop();
+  const run = speech.run, r = state.reading.voice ? spokenReading(todayReading()) : '';
+  const morning = () => { if (speech.run === run) speech.say(morningLine()); }; // not if Done was tapped meanwhile
+  if (r) speech.say(r).then(() => setTimeout(morning, 800));
+  else morning();
 }
 
 // ---------------------------------------------------------------- keep the screen on
@@ -525,7 +533,7 @@ function finishAlarm({ emergency = false, motion = false } = {}) {
     badge.classList.remove('hidden');
     if (state.practice) $('streak').textContent = 'Practice runs don\'t count toward your streak.';
     else $('streak').textContent = streakText(streakNow());
-    setTimeout(() => speech.say(morningLine()), 600); // the alarm has stopped: now the phone's voice can talk
+    setTimeout(() => { if (current === 'done') sayMorning(); }, 600); // the alarm has stopped: now the phone's voice can talk
   }
   $('streak').classList.toggle('hidden', !$('streak').textContent);
   $('doneCheck').classList.toggle('stop', emergency);
@@ -1192,8 +1200,8 @@ function renderVoices() {
   for (const v of vs) { const o = el('option', '', `${v.name}${v.localService ? '' : ' (online)'}`); o.value = v.voiceURI; sel.append(o); }
   sel.value = vs.some((v) => v.voiceURI === state.voice) ? state.voice : '';
 }
-$('voicePick').addEventListener('change', () => { state.voice = $('voicePick').value; save(); speech.pickVoice(); speech.stop(); speech.say(morningLine()); });
-$('voiceTest').addEventListener('click', () => { speech.pickVoice(); speech.stop(); speech.say(morningLine()); });
+$('voicePick').addEventListener('change', () => { state.voice = $('voicePick').value; save(); speech.pickVoice(); sayMorning(); });
+$('voiceTest').addEventListener('click', () => { speech.pickVoice(); sayMorning(); });
 $('name').addEventListener('change', () => { state.name = $('name').value.replace(/\s+/g, ' ').trim().slice(0, 24); touch(); });
 $('stopWith').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; state.stopWith = b.dataset.v; touch(); poseStatus(); });
 $('sirenMax').addEventListener('change', () => { state.sirenMax = Number($('sirenMax').value); touch(); });

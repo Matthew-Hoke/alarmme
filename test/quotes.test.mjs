@@ -53,11 +53,13 @@ ok('and the groups', Array.from({ length: 30 }, (_, i) => readingFor(day(i), { g
 ok('works far in the past and future', !!readingFor('1999-01-01', null) && !!readingFor('2099-12-31', null));
 
 // ---- read aloud
-check('said aloud', spokenReading(QUOTES.find((q) => q.id === 'ma-10-16')), "Today's thought, from Marcus Aurelius. No longer talk at all about the kind of man that a good man ought to be, but be such.");
-check('a quoted saying drops the quote marks and the "quoting"', spokenReading(QUOTES.find((q) => q.id === 'se-5')), "Today's thought, from Seneca. Cease to hope, he says, and you will cease to fear.");
-check('a cut-off quote ends cleanly', spokenReading(QUOTES.find((q) => q.id === 'se-81')).endsWith('torments himself.'), true);
-ok('a practice is said as a practice', spokenReading(QUOTES.find((q) => q.id === 'dg-mirror')).startsWith("Today's practice, from David Goggins: The Accountability Mirror."));
-check('anime is said with who said it', spokenReading(QUOTES.find((q) => q.id === 'anime-lee')), "Today's thought, from Rock Lee. A dropout will beat a genius through hard work.");
+check('said aloud: the quote, then who said it', spokenReading(QUOTES.find((q) => q.id === 'ma-10-16')), 'No longer talk at all about the kind of man that a good man ought to be, but be such. Marcus Aurelius.');
+check('a quoted saying drops the quote marks', spokenReading(QUOTES.find((q) => q.id === 'se-5')), 'Cease to hope, he says, and you will cease to fear. Seneca, quoting Hecato.');
+check('a cut-off quote ends cleanly', spokenReading(QUOTES.find((q) => q.id === 'se-81')), 'The ungrateful man tortures and torments himself. Seneca.');
+check('and starts cleanly', spokenReading(QUOTES.find((q) => q.id === 'ma-5-20')).startsWith('the mind converts'), true);
+check('a practice starts with its name', spokenReading(QUOTES.find((q) => q.id === 'dg-mirror')).startsWith('The Accountability Mirror, from David Goggins. Put your goals'), true);
+check('anime: the line, then the character', spokenReading(QUOTES.find((q) => q.id === 'anime-lee')), 'A dropout will beat a genius through hard work. Rock Lee.');
+ok('every reading can be said', QUOTES.every((q) => /[.!?] [^ ].*\.$/.test(spokenReading(q)) && !/…|"/.test(spokenReading(q))));
 check('nothing: says nothing', spokenReading(null), '');
 
 done();

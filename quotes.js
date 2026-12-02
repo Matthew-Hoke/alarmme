@@ -208,9 +208,11 @@ export function readingFor(key, r, skip = 0) {
   return list[(((dayNumber(key) + skip) % n) + n) % n];
 }
 
-// What the good-morning voice says: "Today's thought, from Marcus Aurelius. …" (a practice is said as one).
+// What the voice says when the alarm turns off, before "Good morning": the quote, then who said it
+// ("No longer talk at all about … but be such. Marcus Aurelius."); a practice starts with its name.
 export function spokenReading(q) {
   if (!q) return '';
-  const text = q.quote.replace(/…$/, '.').replace(/[“”"]/g, '');
-  return q.practice ? `Today's practice, from ${q.who}: ${q.practice}. ${text}` : `Today's thought, from ${q.who.replace(/, quoting .*/, '')}. ${text}`;
+  let text = q.quote.replace(/^…\s*/, '').replace(/\s*…$/, '').replace(/\s*…\s*/g, ' ').replace(/[“”"]/g, '').trim();
+  if (!/[.!?]$/.test(text)) text += '.';
+  return q.practice ? `${q.practice}, from ${q.who}. ${text}` : `${text} ${q.who}.`;
 }
