@@ -11,7 +11,7 @@
     border-color .22s var(--out), box-shadow .3s var(--out);
 }
 .big:active, .ghost:active, .ringBtn:active, .copy:active, .chipBtn:active, .seg button:active,
-.dayPick button:active, .classRow:active, .chipDel:active, .statusChip:active, .weekCard:active, .sheetClose:active { transform: scale(.96); }
+.dayPick button:active, .classRow:active, .chipDel:active, .statusChip:active, .weekCard:active, .sheetClose:active, .dayChips button:active { transform: scale(.96); }
 .tabbar button:active svg { transform: scale(.86); }
 .ripple { position: absolute; border-radius: 50%; pointer-events: none; z-index: -1; transform: scale(0); background: #34363c; animation: ripple .6s var(--out) forwards; }
 .big .ripple, .copy .ripple, .seg button.on .ripple, .dayPick button.on .ripple, .ringBtn .ripple { background: #f0ffb0; }
@@ -46,7 +46,7 @@
 @keyframes ping { from { transform: scale(1); opacity: .9; } 70%, to { transform: scale(2.6); opacity: 0; } }
 .lockStatus { display: flex; align-items: center; gap: 10px; font-size: 17px; font-weight: 800; }
 .lockCard .note { margin: 0; }
-#nextTime.tick { animation: tick .5s var(--spring); }
+#newTimeText.tick { animation: tick .5s var(--spring); }
 @keyframes tick { from { transform: translateY(10px) scale(.96); opacity: .15; } }
 
 /* ---------------------------------------------------------------- toggles, day picks, rows */
@@ -125,3 +125,6 @@ body.sheetOpen { background: #000000; }
 /* a gentle shake when a form needs fixing */
 .shake { animation: shake .4s var(--out); }
 @keyframes shake { 20% { transform: translateX(-6px); } 40% { transform: translateX(6px); } 60% { transform: translateX(-4px); } 80% { transform: translateX(3px); } }
+
+/* "Set alarm" pops when it saves */
+.setCard .big.flash { animation: pop .4s var(--spring); }

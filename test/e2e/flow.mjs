@@ -92,10 +92,11 @@ try {
   const othersText = [1, 2, 3, 4, 5, 6, 0].filter((d) => d !== bio).map((d) => SHORT[d]).join(', ');
 
   // ---- 1. setup
-  await until(`document.getElementById('nextTime').textContent !== '--:--'`, 10000, 'the Today tab');
+  await until(`document.querySelectorAll('#newDays button').length === 7 && /\\d/.test(document.getElementById('newTimeText').textContent)`, 10000, 'the Today tab');
   ok('starts on Today', await js(visible('tab-today')));
-  check('no classes: next alarm is off', await text('nextTime'), 'Off');
-  check('asks for classes', await text('nextInfo'), 'Add your classes to get alarms.');
+  check('Set new alarm starts on today', await js(`document.querySelector('#newDays button.on').textContent`), 'Today');
+  check('and as a one-time alarm, not weekly', await js(`document.getElementById('addWeek').getAttribute('aria-pressed')`), 'false');
+  check('nothing set yet: says so', await text('nextInfo'), 'No alarms yet. Set one above, or add your classes.');
   ok('no Preview tag on its own site', !(await js(`document.body.classList.contains('preview')`)));
   check('lock-screen status starts at 0 of 4', await text('lockChipText'), 'Lock-screen alarm: set up (0 of 4)');
   const sheetOpen = (id) => js(`document.getElementById('${id}').classList.contains('open')`);
@@ -173,7 +174,7 @@ try {
   ok('wake link points at this copy', link.startsWith(`${BASE}?wake=1&d=`) || link.startsWith(`${BASE}index.html?wake=1&d=`), link.slice(0, 80));
 
   await tabTo('today');
-  ok('Today shows the next alarm', /\d/.test(await text('nextTime')));
+  ok('Today shows the next alarm', /^Next: .*\d/.test(await text('nextInfo')), await text('nextInfo'));
   ok('no Lock in button on Today', !(await js(`!!document.querySelector('#tab-today #arm, #tab-today .lockIn')`)));
   ok('Lock in for tonight is in Settings', await js(`!!document.querySelector('#tab-settings #arm')`));
   check('small schedule: the next 7 days', await js(`document.querySelectorAll('#weekStrip .stripDay').length`), 7);
@@ -183,32 +184,57 @@ try {
   await click('#weekCard');
   ok('tapping the schedule opens Week', await js(visible('tab-week')));
   await tabTo('today');
-  const onceKept = await js(`(() => {
-    const inp = document.getElementById('onceTime'), before = document.getElementById('nextTime').textContent;
-    inp.focus(); inp.value = '05:40'; inp.dispatchEvent(new Event('change', { bubbles: true }));
-    const same = document.getElementById('nextTime').textContent === before;
+  // Set new alarm: 30 minutes from now, on "Today" (if that's after midnight, it rolls to tomorrow by itself)
+  const soon = await js(`(() => { const d = new Date(Date.now() + 30 * 60e3); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); })()`);
+  const soonText = await js(`new Date(2000, 0, 1, ${Number(soon.slice(0, 2))}, ${Number(soon.slice(3))}).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })`);
+  const [fieldKept, shownLive] = await js(`(() => {
+    const inp = document.getElementById('newTime');
+    inp.focus(); inp.value = '${soon}';
+    inp.dispatchEvent(new Event('input', { bubbles: true })); inp.dispatchEvent(new Event('change', { bubbles: true }));
+    const kept = document.activeElement === inp && inp.value === '${soon}';
     inp.blur();
-    return same && /5:40/.test(document.getElementById('nextTime').textContent);
+    return [kept, document.getElementById('newTimeText').textContent];
   })()`);
-  ok('next alarm: saves when the time wheel closes, not on the first number', onceKept);
-  await click('#onceUndo');
+  ok('picking a time keeps the time field open', fieldKept);
+  check('the big time follows the wheel', shownLive, soonText);
+  ok('it says when it will ring', /^Rings (today|tomorrow) at |has passed today/.test(await text('setNote')), await text('setNote'));
+  await click('#setAlarm');
+  ok('Set: confirmed', (await text('setNote')).startsWith('✓ Set:'), await text('setNote'));
+  ok('the next alarm is the new one-time alarm', (await text('nextInfo')).includes(soonText) && (await text('nextInfo')).includes('one time'), await text('nextInfo'));
+  check('the 7-day strip marks it', await js(`document.querySelectorAll('#weekStrip .stripDay.once').length`), 1);
+  check('a one-time alarm leaves the week alone', await weekInput(row(other)), '08:00');
+  await click('#nextRemove');
+  ok('Remove takes it off again', !(await text('nextInfo')).includes('one time'), await text('nextInfo'));
+  // Add to my week: a weekday chip, the toggle, Set -> that weekday's usual alarm, by hand
+  const chip = 3, chipDow = await js(`(new Date().getDay() + 3) % 7`);
+  await click(`#newDays button:nth-child(${chip + 1})`);
+  await click('#addWeek');
+  ok('the toggle names the day', (await text('addWeekText')).includes(['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][chipDow]), await text('addWeekText'));
+  await js(`(() => { const e = document.getElementById('newTime'); e.value = '06:45'; e.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await click('#setAlarm');
+  await tabTo('week');
+  check('added to the week: that day is 6:45 by hand', [await weekInput(row(chipDow)), (await js(`document.querySelectorAll('#weekRows .daySub')[${row(chipDow)}].textContent`)).includes('BY HAND')], ['06:45', true]);
+  await click('#resetWeek');
+  await tabTo('today');
 
   // ---- 2. Try it now
   await tabTo('settings');
   await click('#test');
   await until(visible('armed'), 3000, 'the night screen');
+  await sleep(1500);
+  ok('nothing plays on the media player while it waits (no lock-screen player)', await js(`document.getElementById('player').paused && !document.getElementById('player').getAttribute('src')`));
   await until(visible('ringing'), 15000, 'the alarm');
   ok('rings after about 10 s', true);
   ok('shows today\'s first class', (await text('ringClassText')).startsWith('Calc II'), await text('ringClassText'));
   check('the alarm is playing', await js(`!document.getElementById('player').paused`), true);
-  ok('the tune loops', await js(`document.getElementById('player').loop && document.getElementById('player').src.startsWith('blob:')`));
-  await until(`document.getElementById('caption').textContent.length > 0`, 16000, 'a spoken line');
-  const at = await js(`document.getElementById('player').currentTime`);
-  ok('says something plain', /Good morning, Alex|time to get up|first class/i.test(await text('caption')), await text('caption'));
-  ok('the voice talks in the gap after the tune, not over it', at > 8.4 && at < 13.1, `at ${at.toFixed(2)} s`);
-  await until(`document.body.dataset.level === '1'`, 9000, 'the alarm to get louder');
+  ok('the song loops', await js(`document.getElementById('player').loop && document.getElementById('player').src.startsWith('blob:')`));
+  await until(`document.getElementById('caption').textContent.length > 0`, 4000, 'the words on screen');
+  ok('the song\'s words show on screen', /Rise and shine|Out of bed|No more sleep|Wake up, wake up|♪/.test(await text('caption')), await text('caption'));
+  ok('the phone\'s voice stays quiet while it rings', !(await js(`speechSynthesis.speaking || speechSynthesis.pending`)));
+  await until(`document.body.dataset.level === '1'`, 25000, 'the alarm to get louder');
   const top = await js(`document.getElementById('player').currentTime`);
-  ok('it gets louder at the end of a loop, starting the louder tune from the top', top < 1.5, `at ${top.toFixed(2)} s`);
+  ok('it gets louder at the end of a loop, starting the louder song from the top', top < 1.5, `at ${top.toFixed(2)} s`);
+  ok('still quiet: the phone\'s voice never talks over the song', !(await js(`speechSynthesis.speaking || speechSynthesis.pending`)));
   ok('emergency stop on the ringing screen', await js(visible('sosRing')));
   await click('#imup');
   await until(visible('confirm'), 3000, 'the type check');
@@ -226,13 +252,13 @@ try {
 
   // ---- 3. offline
   await js(`navigator.serviceWorker.ready.then(() => true)`);
-  await until(`caches.keys().then((k) => k.includes('alarmme-shell-v3'))`, 10000, 'the offline cache');
+  await until(`caches.keys().then((k) => k.includes('alarmme-shell-v4'))`, 10000, 'the offline cache');
   await new Promise((r) => server.close(r));
   server.closeAllConnections?.();
   errors.length = 0;
   await page.send('Page.reload', { ignoreCache: false });
   await sleep(500);
-  await until(`document.readyState === 'complete' && document.getElementById('nextTime') && /\\d/.test(document.getElementById('nextTime').textContent)`, 15000, 'the app offline');
+  await until(`document.readyState === 'complete' && document.getElementById('nextInfo') && /\\d/.test(document.getElementById('nextInfo').textContent)`, 15000, 'the app offline');
   ok('starts with the server off', true);
   ok('schedule kept offline', /\d/.test(await text('weekStrip')) && (await text('nextInfo')).includes('Calc II'), await text('nextInfo'));
   ok('no script errors offline', !errors.length, errors.join(' | '));
@@ -252,7 +278,7 @@ try {
   await page.send('Page.navigate', { url: link });
   await until(visible('ringing'), 10000, 'the wake link to ring');
   ok('wake link rings on a class day', true);
-  await until(`document.getElementById('caption').textContent.length > 0`, 16000, 'a spoken line after the wake link');
+  await until(`document.getElementById('caption').textContent.length > 0`, 4000, 'the words after the wake link');
   await click('#imup');
   await until(visible('confirm'), 3000, 'the type check');
   await type('typeInput', 'I am up for Calc II');
@@ -277,8 +303,16 @@ try {
   await click('#lockSheet .sheetClose');
   check('all four steps: ready', await text('lockChipText'), 'Lock-screen alarm ready');
   check('ready chip turns lime', await js(`document.getElementById('lockChip').dataset.state`), 'ready');
-  ok('a one-day change does not make the link out of date', await js(`(() => { const e = document.getElementById('onceTime'); e.value = '05:45'; e.dispatchEvent(new Event('change', { bubbles: true })); return document.getElementById('lockChipText').textContent === 'Lock-screen alarm ready'; })()`));
+  ok('a one-time alarm does not make the link out of date', await js(`(() => {
+    document.querySelectorAll('#newDays button')[4].click();
+    const e = document.getElementById('newTime'); e.value = '05:45'; e.dispatchEvent(new Event('change', { bubbles: true }));
+    document.getElementById('setAlarm').click();
+    return document.getElementById('lockChipText').textContent === 'Lock-screen alarm ready';
+  })()`));
   await tabTo('week');
+  check('Week lists the one-time alarm', await js(`document.querySelectorAll('#oneOffRows .oneOffRow').length`), 1);
+  await click('#oneOffRows .chipDel');
+  ok('and removes it there', await js(`document.getElementById('oneOffCard').classList.contains('hidden')`));
   await js(`document.querySelectorAll('#weekRows .toggle')[${row(other)}].click()`);
   await sleep(400);
   check('switching a day off changes the Clock alarms', await text('lockChipText'), 'Alarm times changed: update Clock');

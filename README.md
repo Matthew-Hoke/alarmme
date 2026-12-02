@@ -13,10 +13,18 @@ resetting. There is **no snooze**: it rings, louder and louder, until you pass a
   (name, days, start time, room). Tap **+ Add a class**; tap a class to edit it.
 - **Week**: "Wake up [1 h 30] before my first class" sets every day at once. Each day shows **AUTO**
   (from its first class), **BY HAND** (a time you typed) or **OFF**.
-- **Today**: the next alarm (tap the time to change just that one), the next 7 days in a small
-  strip (tap it to open Week), and your recent alarms with your first-alarm streak.
-- **The alarm**: a short tune that comes round again louder and faster each time. Between rounds a
-  calm voice says the time and your first class, then plainer and plainer instructions.
+- **Today**: **Set new alarm**. Tap the time to pick it; it's for today unless you pick another day
+  (a time that's already gone today means tomorrow), and just that one day unless you switch on
+  **Add to my week** (then that weekday's alarm, every week). A one-time alarm replaces that day's
+  usual one; remove it next to "Next:" or in Week. Below: the next 7 days in a small strip (tap it to
+  open Week) and your recent alarms with your first-alarm streak.
+- **The alarm**: a short original song with an AI voice singing over it ("Rise and shine, wake up
+  now…"), louder and more chaotic each time round, with the words on screen. The singing is part of
+  the sound itself; the phone's own voice only says good night and good morning, never over the
+  alarm (on iPhone it can cut the alarm's sound off).
+- **Voice** (Settings): alarmMe uses the most natural voice the phone has. For a more human one,
+  download a *Premium* or *Enhanced* voice on the iPhone (Settings › Accessibility › Spoken Content ›
+  Voices › English) and pick it there.
 - **Turning it off**: tap *I'm up*, then type a short check ("I am up for Calc II", small typos are
   fine) or do the camera check (stand up, 3 hops). An emergency stop (hold 5 s) is always there and
   doesn't count toward the streak.
@@ -36,11 +44,15 @@ the check. **Settings › Lock-screen alarm** walks you through it in four steps
 4. **Test it**: a Clock alarm 1 minute ahead, phone locked. This step ticks itself when it works.
 
 The status on Today shows until all four are done, and comes back to tell you when to copy your link
-again (you changed your schedule) or update Clock (your alarm times changed). On a break day alarmMe stays quiet; a
-backup alarm after you've passed the check says you're already up.
+again (you changed your schedule) or update Clock (your alarm times changed). When the Shortcut opens
+alarmMe it rings, except on days the Clock app can't know are off (a break, before or after the
+semester), and a backup alarm after you've passed the check says you're already up. A one-time
+alarm rings with the phone locked only if a Clock alarm goes off then, so make a one-time Clock alarm
+for it too (Today says so when you set it).
 
 Or tap **Lock in for tonight** in Settings and leave alarmMe on screen, plugged in, with the volume
-up (it rings at the media volume): it rings by itself.
+up (it rings at the media volume): it rings by itself. While it waits, nothing plays as media, so the
+lock screen doesn't show a music player.
 
 ## Files
 
@@ -49,7 +61,9 @@ up (it rings at the media volume): it rings by itself.
 | `index.html`, `style.css`, `motion.css`, `app.js` | Screens, the alarm itself, and how it moves |
 | `semester.js` | The semester schedule: classes → wake times, breaks, next alarm, Clock list, streak |
 | `link.js` | The wake link that carries your setup to Safari |
-| `why.js`, `hop.js`, `sounds.js` | Type check, camera check and the alarm tune |
+| `why.js`, `hop.js` | Type check and camera check |
+| `song.js`, `sounds.js`, `vocals.js` | The alarm song: its notes and words, the music and the AI singer (a vocoder) |
+| `tools/make-vocals.mjs` | Makes `vocals.js`: says each sung word with Windows' built-in voice and keeps only its sound fingerprint |
 | `sw.js` | Offline copy of every app file |
 
 No build step and no dependencies. Tests: `for t in test/*.mjs; do node $t; done` (logic) and

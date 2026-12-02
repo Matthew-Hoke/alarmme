@@ -1,7 +1,8 @@
 // Run: node test/semester.test.mjs
 // A semester of class-based alarms. Dates are local time; 2027-01-12 is a Tuesday.
 import { DAY_SHORT, alarmStreak, newSemester, cleanSemester, cleanClass, classesOn, firstClass, wakeFor, weekPlan, breakOn,
-  alarmOn, nextAlarm, cleanOnce, clockAlarms, daysText, semesterProgress, addDays, dayKeyOf, fromMin, toMin } from '../semester.js';
+  alarmOn, nextAlarm, cleanOnce, cleanOneOffs, setOneOff, dropOneOff, wakeToday, clockAlarms, daysText, semesterProgress, addDays, dayKeyOf,
+  fromMin, toMin } from '../semester.js';
 import { suite } from './lib/t.mjs';
 
 const { check, ok, done } = suite('semester');
@@ -80,6 +81,33 @@ check('a one-day alarm after the semester still rings', [n.key, n.once], ['2027-
 check('no classes, all auto: no alarm', nextAlarm(newSemester(at(2027, 1, 4)), null, at(2027, 1, 4)), null);
 check('old one-day change dropped', cleanOnce({ day: '2027-01-11', time: '05:00' }, at(2027, 1, 12)), null);
 check('today\'s one-day change kept', cleanOnce({ day: '2027-01-12', time: '05:00' }, at(2027, 1, 12)).time, '05:00');
+
+// ---- one-time alarms (Set new alarm on Today): a list, one per date
+let list = setOneOff([], '2027-01-12', '06:15', at(2027, 1, 12, 1));
+list = setOneOff(list, '2027-01-14', '11:00', at(2027, 1, 12, 1));
+check('two one-time alarms, by date', list.map((o) => o.day), ['2027-01-12', '2027-01-14']);
+check('a one-time alarm replaces the weekly one that day', alarmOn(sem, list, '2027-01-12').time, '06:15');
+check('days without one keep the weekly alarm', alarmOn(sem, list, '2027-01-13').time, '06:30');
+check('setting a date again replaces it', setOneOff(list, '2027-01-14', '07:00', at(2027, 1, 12, 1)).find((o) => o.day === '2027-01-14').time, '07:00');
+check('next alarm sees the list', nextAlarm(sem, list, at(2027, 1, 12, 5, 0)).time, '06:15');
+check('after the one-time alarm today: the weekly Wednesday', nextAlarm(sem, list, at(2027, 1, 12, 7, 0)).key, '2027-01-13');
+check('removing one', dropOneOff(list, '2027-01-12', at(2027, 1, 12, 1)).map((o) => o.day), ['2027-01-14']);
+check('past dates fall off the list', cleanOneOffs(list, at(2027, 1, 13)).map((o) => o.day), ['2027-01-14']);
+check('an old single one-day change still reads', cleanOneOffs({ day: '2027-01-14', time: '05:00' }, at(2027, 1, 12)), [{ day: '2027-01-14', time: '05:00' }]);
+check('junk in the list is dropped', cleanOneOffs([null, 5, { day: 'x' }, { day: '2027-01-14', time: '99:99' }], at(2027, 1, 12)), [{ day: '2027-01-14', time: null }]);
+check('at most 14', cleanOneOffs(Array.from({ length: 20 }, (_, i) => ({ day: addDays('2027-01-12', i), time: '07:00' })), at(2027, 1, 12)).length, 14);
+check('a one-time alarm on a weekend with no class', nextAlarm(sem, setOneOff([], '2027-01-16', '10:00', at(2027, 1, 15)), at(2027, 1, 15, 12)).key, '2027-01-16');
+
+// ---- the wake link (a Clock alarm just went off): ring, unless it's a day the Clock can't know is off
+let w = wakeToday(sem, null, at(2027, 1, 12, 9, 2));
+check('class day: rings, scored from the alarm time', [w.ring, w.scheduledAt], [true, at(2027, 1, 12, 9, 0).getTime()]);
+w = wakeToday(sem, null, at(2027, 1, 12, 8, 50));
+check('Clock rang before the alarmMe time: scored from now', w.scheduledAt, at(2027, 1, 12, 8, 50).getTime());
+check('spring break: quiet', [wakeToday(sem, null, at(2027, 3, 16, 7)).ring, wakeToday(sem, null, at(2027, 3, 16, 7)).reason], [false, 'break']);
+check('after the semester: quiet', wakeToday(sem, null, at(2027, 6, 1, 7)).reason, 'after');
+check('skipped day: quiet', wakeToday(sem, [{ day: '2027-01-12', time: null }], at(2027, 1, 12, 7)).ring, false);
+check('Saturday, no class (a Clock alarm you made): rings', wakeToday(sem, null, at(2027, 1, 16, 9)).ring, true);
+check('a one-time alarm during the break: rings', wakeToday(sem, [{ day: '2027-03-16', time: '08:00' }], at(2027, 3, 16, 8)).ring, true);
 
 // ---- the iPhone Clock alarms to make once a semester
 const clock = clockAlarms(sem);

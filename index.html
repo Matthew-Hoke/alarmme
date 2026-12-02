@@ -19,7 +19,8 @@
 
 <main id="setup" class="screen">
 
-  <!-- TODAY: set the next alarm, a small 7-day schedule (opens Week), recent alarms. One screen. -->
+  <!-- TODAY: set a new alarm (today unless you pick another day; once unless you add it to your
+       week), the next 7 days at a glance (opens Week), recent alarms. One screen. -->
   <section id="tab-today" class="tabpanel">
     <div class="previewTag">Preview · not the live alarm</div>
     <header class="top">
@@ -29,15 +30,21 @@
     <button id="lockChip" type="button" class="statusChip" data-state="setup">
       <span class="dot" aria-hidden="true"></span><span id="lockChipText">Lock-screen alarm: set up</span><span class="chev" aria-hidden="true">›</span>
     </button>
-    <div class="nextBlock">
-      <div class="kicker">Next alarm</div>
-      <label class="bigTime" for="onceTime">
-        <span id="nextTime">--:--</span>
+    <section class="setCard" aria-labelledby="setTitle">
+      <div id="setTitle" class="kicker lime">Set new alarm</div>
+      <label class="bigTime" for="newTime">
+        <span id="newTimeText">7:00 AM</span>
         <span class="editTime" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4"/></svg></span>
-        <input id="onceTime" type="time" aria-label="Set the next alarm">
+        <input id="newTime" type="time" value="07:00" aria-label="Alarm time">
       </label>
-      <div class="nextInfo"><span id="nextInfo"></span> <button id="onceUndo" type="button" class="linkBtn hidden">Undo</button></div>
-    </div>
+      <div id="newDays" class="dayChips" role="group" aria-label="Which day"></div>
+      <button id="addWeek" type="button" class="weekToggle" aria-pressed="false">
+        <span class="switch" aria-hidden="true"></span><span id="addWeekText">Add to my week</span>
+      </button>
+      <button id="setAlarm" type="button" class="big">Set alarm</button>
+      <p id="setNote" class="note"></p>
+    </section>
+    <div class="nextInfo"><span id="nextInfo"></span> <button id="nextRemove" type="button" class="linkBtn hidden">Remove</button></div>
     <button id="weekCard" type="button" class="weekCard" aria-label="Open the weekly schedule">
       <span class="weekHead">
         <span class="kicker lime">Next 7 days</span>
@@ -62,6 +69,10 @@
       </select>
       before my first class
     </label>
+    <section id="oneOffCard" class="card hidden">
+      <h2>One-time alarms <em>instead of that day's usual</em></h2>
+      <div id="oneOffRows"></div>
+    </section>
     <div id="weekRows" class="rows"></div>
     <button id="resetWeek" type="button" class="ghost small">Use class times for every day</button>
     <p id="weekNext" class="note"></p>
@@ -107,6 +118,16 @@
     <label class="field">Your name (optional, said in the morning)
       <input id="name" autocomplete="given-name" autocapitalize="words" placeholder="Your name" maxlength="24">
     </label>
+    <section class="card">
+      <h2>Voice</h2>
+      <div class="row">
+        <label class="field">Says good night and good morning
+          <select id="voicePick" aria-label="Voice"></select>
+        </label>
+      </div>
+      <button id="voiceTest" type="button" class="ghost small">Hear it</button>
+      <p class="note">The alarm itself is a song with an AI voice singing over it. The phone's voice never talks over the alarm (on iPhone that can cut the sound off). For a more human voice: on your iPhone, <b>Settings › Accessibility › Spoken Content › Voices › English</b>, download one marked <b>Premium</b> or <b>Enhanced</b> (like Ava or Evan), then pick it here.</p>
+    </section>
     <section class="card">
       <h2>Turning it off</h2>
       <div id="stopWith" class="seg">
@@ -225,7 +246,7 @@
     <div class="wake">WAKE UP</div>
     <div id="ringNow" class="ringNow">--:--</div>
     <div id="ringClass" class="ringClass hidden"><small id="ringClassLabel">First class</small><div id="ringClassText"></div></div>
-    <div id="caption" class="caption" aria-live="polite"></div>
+    <div id="caption" class="caption" aria-live="off"></div>
   </div>
   <button id="imup" class="ringBtn">I'm up</button>
   <p id="ringHelp" class="ringHelp"></p>

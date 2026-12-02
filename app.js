@@ -2,11 +2,12 @@
 // Screens: tabs (Today, Week, Classes, Settings) -> armed -> ringing -> check (type or camera) -> done.
 // Logic lives in tested modules: semester.js (schedule), link.js (wake link), why.js (typing check),
 // hop.js (camera check), sounds.js (the alarm tune). This file is the screens and the alarm itself.
-import { renderLevel, renderSilence, wavBlob, cycle, SR } from './sounds.js';
+import { renderLevel, renderSilence, wavBlob, lineAt, LOOP, LINES, SR } from './sounds.js';
 import { standingCheck, HopCounter, MotionHopCounter, levelAt } from './hop.js';
 import { whyProgress } from './why.js';
 import { DAY_SHORT, DAY_LONG, WEEK_ORDER, dayKeyOf, dateOf, addDays, atTime, cleanSemester, cleanClass, classesOn,
-  wakeFor, weekPlan, alarmOn, nextAlarm, cleanOnce, clockAlarms, daysText, semesterProgress, alarmStreak, LIMITS } from './semester.js';
+  wakeFor, weekPlan, alarmOn, nextAlarm, cleanOneOffs, setOneOff, dropOneOff, wakeToday, clockAlarms, daysText,
+  semesterProgress, alarmStreak, LIMITS } from './semester.js';
 import { wakeLink, applyLink, readLink } from './link.js';
 
 // Google's MediaPipe pose model for the camera check (loaded by the phone, cached by sw.js).
@@ -25,13 +26,13 @@ const $ = (id) => document.getElementById(id);
 const KEY = 'alarmme.v1', LOG_KEY = 'alarmme.log';
 const safeJSON = (s) => { try { return JSON.parse(s); } catch { return null; } };
 const state = Object.assign(
-  { name: '', stopWith: 'type', ramp: 40, sirenMax: 4, facing: 'user', editedAt: 0, once: null,
+  { name: '', stopWith: 'type', ramp: 40, sirenMax: 4, facing: 'user', editedAt: 0, once: [], voice: '', lastSet: '',
     alarmAt: null, armKey: null, ringingSince: null, ringKey: null, scheduledAt: null,
     fromWake: false, practice: false, lastDoneAt: null,
     clockSig: '', linkAt: 0, shortcutDone: false, verifiedAt: 0 }, // lock-screen setup progress
   safeJSON(localStorage.getItem(KEY)) || {});
 state.sem = cleanSemester(state.sem);
-state.once = cleanOnce(state.once);
+state.once = cleanOneOffs(state.once); // one-time alarms (an old single one-day change becomes a list of one)
 function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch {} }
 // Any change to the schedule or settings: stamp it (so the wake link knows which copy is newer).
 function stamp() { state.editedAt = Date.now(); save(); updateLink(); }
@@ -68,37 +69,50 @@ function showGate(title, text) { $('gateTitle').textContent = title; $('gateText
 function hideGate() { $('gate').classList.add('hidden'); }
 
 // ---------------------------------------------------------------- sound
-// One <audio> element, unlocked by a tap. It loops near-silence all night (keeps the audio session
-// open, so it plays even with the silent switch on), then the alarm: a short tune followed by a
-// quiet gap, looped. The voice talks in the gap (see talk). Each level is louder and faster; going
-// up a level waits for the end of the loop, so neither the tune nor the voice is cut off.
-// Backup path: Web Audio, unlocked by the same tap.
+// The alarm is one looping song with the AI voice singing in it (sounds.js), played by one <audio>
+// element: the same way Wake Up Platoon (HopUp) rings. Nothing talks while it rings: on iPhone the
+// phone's own speech can take over the sound and cut the alarm off, so the phone's voice only
+// speaks before (good night) and after (good morning).
+// While alarmMe waits for the alarm, a silent Web Audio loop keeps sound running (no <audio>
+// playing, so the lock screen doesn't show a media player). The tap that sets the alarm also
+// unlocks the <audio> element, so it can start the song later without another tap; if iPhone
+// still blocks it, the song plays through Web Audio instead, and only then does it ask for a tap.
+// Going up a level waits for the end of the loop, so the song steps up cleanly.
 const player = $('player');
-const CYCLES = [0, 1, 2, 3, 4].map(cycle); // { music, len } in seconds: where the gap starts, loop length
-let urls = null, silentUrl = null, raw = null;
+let urls = null, raw = null, silence = null, silentUrl = null;
 function buildSounds() {
   if (urls) return;
   raw = [0, 1, 2, 3, 4].map(renderLevel);
   urls = raw.map((s) => URL.createObjectURL(wavBlob(s)));
-  silentUrl = URL.createObjectURL(wavBlob(renderSilence()));
+  silence = renderSilence();
+  silentUrl = URL.createObjectURL(wavBlob(silence));
 }
 const audio = {
-  ctx: null, src: null, buffers: [], level: -1, want: -1, mode: 'off', usingCtx: false,
-  loop: 0, t: 0, ctxStart: 0, timer: null, // loop counts loops (and restarts); t = seconds into this one
+  ctx: null, src: null, idle: null, buffers: [], level: -1, want: -1, mode: 'off', usingCtx: false,
+  t: 0, ctxStart: 0, timer: null, line: null, // t = seconds into the current loop
   unlock() { // only inside a tap handler
     buildSounds();
-    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
+    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {} // plays with the silent switch on
     try {
       if (!this.ctx) this.ctx = new (window.AudioContext || window.webkitAudioContext)();
       this.ctx.resume();
       const s = this.ctx.createBufferSource();
       s.buffer = this.ctx.createBuffer(1, 1, 22050); s.connect(this.ctx.destination); s.start(0);
     } catch {}
-    if (this.mode !== 'alarm') this.playSilent();
+    if (this.mode === 'alarm') return;
+    // Unlock the <audio> element: start it (silently) in this tap, then stop it straight away.
+    player.loop = true; player.src = silentUrl;
+    player.play().then(() => { if (this.mode !== 'alarm') { player.pause(); player.removeAttribute('src'); player.load(); } }).catch(() => {});
+    this.keepAlive();
   },
-  playSilent() {
-    this.mode = 'silent'; this.level = this.want = -1; this.stopPoll(); this.stopCtx(); this.usingCtx = false;
-    player.loop = true; player.src = silentUrl; player.play().catch(() => {});
+  keepAlive() { // the silent loop while alarmMe waits
+    this.mode = 'silent'; this.level = this.want = -1;
+    if (!this.ctx || this.idle) return;
+    try {
+      const b = this.ctx.createBuffer(1, silence.length, SR); b.copyToChannel(silence, 0);
+      const s = this.ctx.createBufferSource(); s.buffer = b; s.loop = true; s.connect(this.ctx.destination); s.start();
+      this.idle = s;
+    } catch {}
   },
   // Louder waits for the quiet end of the current loop (poll); the first start and quieter (while
   // you type the check) happen at once.
@@ -109,7 +123,7 @@ const audio = {
     this.start(n);
   },
   start(n) { // level n's loop, from the top
-    this.mode = 'alarm'; this.level = this.want = n; this.loop++; this.t = 0;
+    this.mode = 'alarm'; this.level = this.want = n; this.t = 0;
     if (this.usingCtx) this.playCtx(n);
     else {
       player.loop = true; player.src = urls[n];
@@ -118,21 +132,16 @@ const audio = {
     if (!this.timer) this.timer = setInterval(() => this.poll(), 120);
   },
   pos() { // seconds into the current loop
-    if (this.usingCtx) return this.ctx ? (this.ctx.currentTime - this.ctxStart) % CYCLES[this.level].len : 0;
+    if (this.usingCtx) return this.ctx ? (this.ctx.currentTime - this.ctxStart) % LOOP : 0;
     return player.currentTime || 0;
   },
   poll() {
     if (this.mode !== 'alarm' || this.level < 0) return;
     const t = this.pos(), wrapped = t + 0.5 < this.t;
-    if (wrapped) this.loop++;
     this.t = t;
-    if (this.want > this.level && (wrapped || t >= CYCLES[this.level].len - 0.6)) this.start(this.want);
-  },
-  stopPoll() { clearInterval(this.timer); this.timer = null; },
-  sounding() { return this.mode === 'alarm' && (this.usingCtx ? !!this.ctx && this.ctx.state === 'running' : !player.paused); },
-  gapTime() { // seconds into the quiet gap after the tune, or -1 while the tune plays
-    const c = CYCLES[this.level];
-    return c && this.t >= c.music ? this.t - c.music : -1;
+    if (this.want > this.level && (wrapped || t >= LOOP - 0.25)) { this.start(this.want); return; }
+    const line = lineAt(t); // the words on screen follow the song
+    if (line !== this.line) { this.line = line; $('caption').textContent = line >= 0 ? LINES[line] : '♪'; }
   },
   fallback() { // the <audio> element was blocked: try Web Audio, otherwise ask for a tap
     const ctx = this.ctx;
@@ -153,27 +162,43 @@ const audio = {
     if (this.mode === 'alarm') {
       if (this.usingCtx) { if (this.ctx.state !== 'running') this.ctx.resume().catch(() => {}); }
       else if (player.paused) player.play().catch((e) => { if (e.name !== 'AbortError') this.fallback(); });
-    } else if (this.mode === 'silent' && player.paused) player.play().catch(() => {});
+    } else if (this.mode === 'silent' && this.ctx && this.ctx.state !== 'running') this.ctx.resume().catch(() => {});
   },
-  stop() { this.mode = 'off'; this.level = this.want = -1; this.usingCtx = false; this.stopPoll(); this.stopCtx(); player.pause(); player.removeAttribute('src'); player.load(); },
+  stop() {
+    this.mode = 'off'; this.level = this.want = -1; this.usingCtx = false; this.line = null;
+    clearInterval(this.timer); this.timer = null;
+    this.stopCtx();
+    try { this.idle && this.idle.stop(); } catch {} this.idle = null;
+    player.pause(); player.removeAttribute('src'); player.load();
+    try { navigator.mediaSession.metadata = null; } catch {}
+  },
 };
 // Pausing from the lock screen or Control Center doesn't work while it rings.
-player.addEventListener('pause', () => { if (audio.mode !== 'off') setTimeout(() => audio.ensure(), 150); });
+player.addEventListener('pause', () => { if (audio.mode === 'alarm' && !audio.usingCtx) setTimeout(() => audio.ensure(), 150); });
 if ('mediaSession' in navigator) {
   for (const a of ['play', 'pause', 'stop', 'seekbackward', 'seekforward', 'previoustrack', 'nexttrack', 'seekto']) {
     try { navigator.mediaSession.setActionHandler(a, () => audio.ensure()); } catch {}
   }
 }
-function setMediaTitle(title) {
-  try { navigator.mediaSession.metadata = new MediaMetadata({ title, artist: 'alarmMe', artwork: [{ src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png' }] }); } catch {}
-}
 
-// ---------------------------------------------------------------- voice (the phone's own, plain and calm)
+// ---------------------------------------------------------------- voice (before and after the alarm, never during)
+// The phone's own voices. alarmMe picks the most natural one it can find (iPhone's Premium and
+// Enhanced voices, Edge's Natural voices), or the one you chose in Settings.
+const NOVELTY = /Albert|Bad News|Bahh|Bells|Boing|Bubbles|Cellos|Good News|Jester|Organ|Superstar|Trinoids|Whisper|Wobble|Zarvox|Fred|Junior|Kathy|Ralph|Grandma|Grandpa|Eddy|Flo|Reed|Rocko|Sandy|Shelley/i;
+function voiceScore(v) {
+  if (!/^en/i.test(v.lang) || NOVELTY.test(v.name)) return -1;
+  let s = /en[-_]US/i.test(v.lang) ? 3 : /en[-_](GB|AU|CA|IE|NZ)/i.test(v.lang) ? 2 : 1;
+  if (/premium/i.test(v.name)) s += 20; else if (/natural|neural/i.test(v.name)) s += 18; else if (/enhanced/i.test(v.name)) s += 15;
+  else if (/google/i.test(v.name)) s += 8;
+  if (/\b(Ava|Zoe|Evan|Nathan|Allison|Susan|Tom|Noelle|Joelle|Aria|Jenny|Guy|Andrew|Emma|Brian)\b/i.test(v.name)) s += 3;
+  return s;
+}
 const speech = {
   ok: 'speechSynthesis' in window, voice: null,
+  voices() { return this.ok ? speechSynthesis.getVoices().filter((v) => voiceScore(v) >= 0).sort((a, b) => voiceScore(b) - voiceScore(a)) : []; },
   pickVoice() {
-    const vs = speechSynthesis.getVoices();
-    this.voice = vs.find((v) => /en[-_]US/i.test(v.lang) && /Samantha|Alex|Evan|Nicky|Aaron/i.test(v.name)) || vs.find((v) => /^en/i.test(v.lang)) || null;
+    const vs = this.voices();
+    this.voice = vs.find((v) => v.voiceURI === state.voice) || vs[0] || null;
   },
   say(text, { rate = 1, pitch = 1, volume = 1 } = {}) {
     if (!this.ok) return Promise.resolve();
@@ -182,53 +207,25 @@ const speech = {
         const u = new SpeechSynthesisUtterance(text);
         u.lang = 'en-US'; u.rate = rate; u.pitch = pitch; u.volume = volume;
         if (!this.voice) this.pickVoice();
-        if (this.voice) u.voice = this.voice;
+        if (this.voice) { u.voice = this.voice; u.lang = this.voice.lang; }
         const t = setTimeout(done, 2500 + text.length * 90); // some phones never fire "end"
         u.onend = u.onerror = () => { clearTimeout(t); done(); };
         speechSynthesis.speak(u);
       } catch { done(); }
     });
   },
-  stop() { talk.stop(); if (this.ok) speechSynthesis.cancel(); },
+  stop() { if (this.ok) speechSynthesis.cancel(); },
 };
-if (speech.ok) speechSynthesis.addEventListener?.('voiceschanged', () => speech.pickVoice());
+if (speech.ok) speechSynthesis.addEventListener?.('voiceschanged', () => { speech.pickVoice(); if (tab === 'settings') renderVoices(); });
 
 // The class the alarm is getting you up for (null on a day with none).
 const ringFirst = () => (state.ringKey ? classesOn(state.sem, dateOf(state.ringKey).getDay())[0] || null : null);
 const elapsed = () => (state.ringingSince ? Date.now() - state.ringingSince : 0);
-
-// What the alarm says, one line in each gap between loops of the tune: the time and your first
-// class, then plainer and plainer instructions, then those on repeat.
-function talkLine(k) {
-  const n = spokenName(), c = ringFirst(), now = fmtTime(Date.now());
-  const cls = c ? `${c.name} at ${fmtHM(c.time)}` : '';
-  const opening = [
-    `Good morning${n ? `, ${n}` : ''}. It's ${now}.`,
-    c ? `Your first class is ${cls}.` : 'Time to get up.',
-    `${n ? `${n}, time` : 'Time'} to get up. Feet on the floor.`,
-    c ? `${cls}. Get up now.` : 'Sit up. Get up now.',
-  ];
-  const repeat = [`${n ? `${n}. ` : ''}Get up now. Stand up.`, c ? `${cls}. Don't miss it.` : 'Up. Now.', `It's ${now}. Get up.`];
-  return k < opening.length ? opening[k] : repeat[(k - opening.length) % repeat.length];
+// What the phone says once you're up.
+function morningLine() {
+  const n = spokenName(), c = ringFirst();
+  return `Good morning${n ? `, ${n}` : ''}. It's ${fmtTime(Date.now())}.${c ? ` ${c.name} is at ${fmtHM(c.time)}.` : ''}`;
 }
-const talk = {
-  on: false, busy: false, timer: null, i: 0, said: -1, lastEnd: 0,
-  start() { if (this.on) return; this.on = true; this.lastEnd = Date.now(); this.timer = setInterval(() => this.tick(), 150); },
-  stop() { this.on = false; clearInterval(this.timer); },
-  async tick() {
-    if (!this.on || this.busy) return;
-    if (audio.sounding()) {
-      // once per loop, as the gap after the tune starts (not when there's too little gap left)
-      const g = audio.gapTime();
-      if (g < 0 || g > 1.5 || this.said === audio.loop) return;
-      this.said = audio.loop;
-    } else if (Date.now() - this.lastEnd < 7000) return; // no sound yet (iPhone wants a tap): talk now and then
-    const text = current === 'confirm' ? 'Type the check to turn it off.' : current === 'challenge' ? 'Stand up. Three hops.' : talkLine(this.i++);
-    $('caption').textContent = text; // the camera screen keeps its own instructions; these are spoken there
-    this.busy = true;
-    try { await speech.say(text, { rate: this.i > 4 ? 1.1 : 1, pitch: 1 }); } finally { this.busy = false; this.lastEnd = Date.now(); }
-  },
-};
 
 // ---------------------------------------------------------------- keep the screen on
 let wakeLock = null, wakeOk = null;
@@ -279,7 +276,6 @@ function arm(test) {
   save();
   if (test) speech.say('Test alarm in ten seconds.');
   else speech.say(`Alarm set for ${fmtTime(state.alarmAt)}. Good night${spokenName() ? `, ${spokenName()}` : ''}.`);
-  setMediaTitle(`Alarm set for ${fmtTime(state.alarmAt)}`);
   show('armed'); updateArmed();
   if (state.stopWith === 'hops') loadPose().catch(() => {});
 }
@@ -312,9 +308,9 @@ function startRinging() {
   $('ringHelp').textContent = state.stopWith === 'hops'
     ? 'Prop the phone up and step back so it sees you head to toe, then do 3 hops.'
     : 'Tap I\'m up, then type the check. There is no snooze.';
-  setMediaTitle(c ? `WAKE UP: ${c.name} at ${fmtHM(c.time)}` : 'WAKE UP');
+  speech.stop(); // nothing talks over the alarm (see sound)
   keepAwake();
-  talk.i = 0; talk.said = -1;
+  audio.line = null;
   escalate();
 }
 let calmUntil = 0;
@@ -325,7 +321,6 @@ function escalate() {
   if (calm) lvl = Math.min(lvl, 1);
   audio.setLevel(lvl);
   document.body.dataset.level = String(Math.max(0, audio.level)); // the screen flashes with what's playing
-  if (calm) { if (talk.on) speech.stop(); } else talk.start();
 }
 
 // ---------------------------------------------------------------- check: type it
@@ -439,13 +434,12 @@ function motionPass(me, t) {
   if (me.phase === 'stand') { const left = 5000 - (t - me.phaseStart); if (left > 0) coach(`Basic mode: stand back, whole body in view… ${Math.ceil(left / 1000)}`); else { step('stepStand', true); gotStanding(me); } }
   else { const r = me.motion.update(frac, t); if (r.event === 'hop') onHop(me, r.hops); else if (r.hops === 0) coach('3 hops. Pause between them'); }
 }
-function gotStanding(me) { me.phase = 'hop'; me.hop.reset(); me.motion.reset(); coach('Good. Now 3 hops'); speech.say('Good. Now three hops.'); }
+function gotStanding(me) { me.phase = 'hop'; me.hop.reset(); me.motion.reset(); coach('Good. Now 3 hops'); haptic(); }
 function onHop(me, n) {
   const el = $('hopCount');
   el.textContent = `${Math.min(n, HOPS_NEEDED)}/${HOPS_NEEDED}`;
   el.classList.remove('bump'); void el.offsetWidth; el.classList.add('bump');
-  if (speech.ok) speechSynthesis.cancel();
-  speech.say(['One', 'Two', 'Three'][Math.min(n, 3) - 1] || 'Hop');
+  haptic();
   if (n >= HOPS_NEEDED) { me.active = false; step('stepHop', true); finishAlarm({ motion: me.mode === 'motion' }); }
   else coach(`${n}. Keep going`);
 }
@@ -509,8 +503,7 @@ function finishAlarm({ emergency = false, motion = false } = {}) {
     badge.classList.remove('hidden');
     if (state.practice) $('streak').textContent = 'Practice runs don\'t count toward your streak.';
     else $('streak').textContent = streakText(streakNow());
-    const c = ringFirst();
-    speech.say(c ? `Good. ${c.name} is at ${fmtHM(c.time)}.` : 'Good. You\'re up.');
+    setTimeout(() => speech.say(morningLine()), 600); // the alarm has stopped: now the phone's voice can talk
   }
   $('streak').classList.toggle('hidden', !$('streak').textContent);
   $('doneCheck').classList.toggle('stop', emergency);
@@ -520,7 +513,7 @@ function finishAlarm({ emergency = false, motion = false } = {}) {
   $('ringAnyway').classList.add('hidden');
   show('done');
 }
-// Quiet screens for the wake link: already up (a backup alarm), or no alarm today (break, weekend…).
+// Quiet screens for the wake link: already up (a backup alarm), or a day the Clock can't know is off.
 function showQuiet(title, info, { up = false } = {}) {
   $('doneCheck').classList.toggle('stop', !up);
   replay($('doneCheck'), 'draw');
@@ -538,9 +531,7 @@ const QUIET = {
   break: ['Break day.', 'No classes, so alarmMe is staying quiet.'],
   after: ['The semester is over.', 'alarmMe is staying quiet. Delete your Clock alarms, or set up next semester in Classes.'],
   before: ['The semester hasn\'t started.', 'alarmMe is staying quiet until the first day.'],
-  skipped: ['Skipped today.', 'You skipped today\'s alarm on the Today tab.'],
-  none: ['No alarm today.', 'No classes today, so alarmMe is staying quiet.'],
-  off: ['No alarm today.', 'Today is switched off on the Week tab.'],
+  skipped: ['Skipped today.', 'Today\'s alarm is skipped.'],
 };
 
 // ---------------------------------------------------------------- tabs
@@ -588,7 +579,7 @@ const haptic = (() => {
     } catch {}
   };
 })();
-const PRESSABLE = '.big, .ghost, .ringBtn, .copy, .chipBtn, .seg button, .dayPick button, .classRow, .tabbar button, .chipDel, .statusChip, .weekCard, .sheetClose, .toggle';
+const PRESSABLE = '.big, .ghost, .ringBtn, .copy, .chipBtn, .seg button, .dayPick button, .dayChips button, .classRow, .tabbar button, .chipDel, .statusChip, .weekCard, .sheetClose, .toggle';
 document.addEventListener('pointerdown', (e) => {
   const b = e.target.closest(PRESSABLE);
   if (!b || b.disabled) return;
@@ -638,23 +629,86 @@ function onCommit(input, saveValue) {
 }
 const setIfIdle = (input, v) => { if (document.activeElement !== input) input.value = v; }; // never under your finger
 
-// TODAY: set the next alarm, the next 7 days at a glance (tap: Week), recent alarms.
+// TODAY: "Set new alarm" (for today unless you pick another day; just that day unless you add it to
+// your week), the next alarm, the next 7 days at a glance (tap: Week), recent alarms.
+// A one-time alarm replaces that date's usual alarm. It isn't part of the wake link, so it doesn't
+// make the link out of date.
+const draft = { offset: 0, week: false, done: '' }; // offset: 0 = today … 6; done = the "Set ✓" note
+function draftDay() { // the date the new alarm is for: a time already gone today means tomorrow
+  const time = $('newTime').value || '07:00', picked = addDays(todayKey(), draft.offset);
+  const passed = draft.offset === 0 && atTime(picked, time) <= Date.now();
+  return { key: passed ? addDays(picked, 1) : picked, time, passed };
+}
+const onDay = (key) => { const w = dayWord(key); return w === 'Today' || w === 'Tomorrow' ? w.toLowerCase() : w; };
+function renderSetCard() {
+  const d = draftDay(), dow = dateOf(d.key).getDay(), shown = fmtHM(d.time);
+  if ($('newTimeText').textContent !== shown) { $('newTimeText').textContent = shown; replay($('newTimeText'), 'tick'); }
+  const box = $('newDays');
+  if (!box.children.length) {
+    for (let i = 0; i < 7; i++) {
+      const b = el('button');
+      b.type = 'button';
+      b.addEventListener('click', () => { draft.offset = i; draft.done = ''; renderSetCard(); });
+      box.append(b);
+    }
+  }
+  [...box.children].forEach((b, i) => {
+    const key = addDays(todayKey(), i);
+    b.textContent = i === 0 ? 'Today' : DAY_SHORT[dateOf(key).getDay()];
+    b.setAttribute('aria-label', i === 0 ? 'Today' : `${DAY_LONG[dateOf(key).getDay()]} ${fmtDate(key)}`);
+    b.classList.toggle('on', i === draft.offset); b.setAttribute('aria-pressed', String(i === draft.offset));
+  });
+  $('addWeek').setAttribute('aria-pressed', String(draft.week));
+  $('addWeekText').textContent = `Add to my week · every ${DAY_LONG[dow]}`;
+  $('setAlarm').textContent = d.passed ? 'Set for tomorrow' : 'Set alarm';
+  if (draft.done) { $('setNote').textContent = draft.done; return; }
+  const usual = draft.week ? wakeFor(state.sem, dow) : alarmOn(state.sem, state.once, d.key);
+  const instead = usual.time && usual.time !== d.time ? ` Instead of ${draft.week ? 'the' : 'that day\'s'} ${fmtHM(usual.time)}.` : '';
+  $('setNote').textContent = (d.passed ? `${shown} has passed today, so it rings tomorrow.` : `Rings ${onDay(d.key)} at ${shown}, in ${fmtIn(atTime(d.key, d.time) - Date.now())}.`)
+    + (draft.week ? ` Then every ${DAY_LONG[dow]}.` : '') + instead;
+}
+$('newTime').addEventListener('input', () => { draft.done = ''; renderSetCard(); }); // only redraws the text beside it,
+$('newTime').addEventListener('change', () => { draft.done = ''; renderSetCard(); }); // never the field you're setting
+$('addWeek').addEventListener('click', () => { draft.week = !draft.week; draft.done = ''; renderSetCard(); });
+$('setAlarm').addEventListener('click', () => {
+  const d = draftDay(), dow = dateOf(d.key).getDay();
+  state.lastSet = d.time;
+  let hint;
+  if (draft.week) {
+    state.sem.days[dow] = { mode: 'manual', time: d.time };
+    state.once = dropOneOff(state.once, d.key);
+    stamp();
+    hint = lockState().clockMade ? ' Update your Clock alarms to match (Settings › Lock-screen alarm).' : '';
+  } else {
+    state.once = setOneOff(state.once, d.key, d.time);
+    save();
+    const inClock = lockState().clockMade && clockAlarms(state.sem).some((a) => a.time === d.time && a.days.includes(dow));
+    hint = inClock ? '' : ` With the phone locked it rings through a Clock alarm: make a one-time Clock alarm for ${fmtHM(d.time)}, or use Lock in for tonight (Settings).`;
+  }
+  draft.done = `✓ Set: ${onDay(d.key)} at ${fmtHM(d.time)}${draft.week ? `, then every ${DAY_LONG[dow]}` : ''}.${hint}`;
+  draft.week = false;
+  const btn = $('setAlarm');
+  btn.textContent = 'Set ✓'; btn.classList.add('flash');
+  setTimeout(() => btn.classList.remove('flash'), 1200);
+  renderTab();
+});
+
 function renderToday() {
-  state.once = cleanOnce(state.once);
+  state.once = cleanOneOffs(state.once);
+  if (!$('newTime').dataset.ready) { $('newTime').value = state.lastSet || '07:00'; $('newTime').dataset.ready = '1'; }
+  renderSetCard();
   const next = nextAlarm(state.sem, state.once);
-  const shown = next ? fmtTime(next.at) : 'Off';
-  if ($('nextTime').textContent !== shown) { $('nextTime').textContent = shown; replay($('nextTime'), 'tick'); }
-  $('nextTime').classList.toggle('off', !next);
-  setIfIdle($('onceTime'), next ? next.time : '07:00');
-  const why = !next ? '' : next.once ? 'just this once' : next.first && next.source === 'class' ? `${next.first.name} at ${fmtHM(next.first.time)}` : next.source === 'manual' ? 'set by hand' : '';
+  const why = !next ? '' : next.once ? 'one time' : next.first && next.source === 'class' ? `${next.first.name} at ${fmtHM(next.first.time)}` : next.source === 'manual' ? 'set by hand' : '';
   const prog = semesterProgress(state.sem);
-  $('nextInfo').textContent = next ? `${dayWord(next.key)} · in ${fmtIn(next.at - Date.now())}${why ? ` · ${why}` : ''}`
-    : !state.sem.classes.length ? 'Add your classes to get alarms.' : prog.state === 'after' ? 'The semester is over.' : 'No alarms on. Turn on a day in Week.';
-  $('onceUndo').classList.toggle('hidden', !state.once);
+  $('nextInfo').textContent = next ? `Next: ${dayWord(next.key)} ${fmtTime(next.at)} · in ${fmtIn(next.at - Date.now())}${why ? ` · ${why}` : ''}`
+    : prog.state === 'after' && !state.sem.classes.length ? 'No alarms set.' : prog.state === 'after' ? 'The semester is over. Set an alarm above.' : 'No alarms yet. Set one above, or add your classes.';
+  $('nextRemove').classList.toggle('hidden', !(next && next.once));
+  $('nextRemove').dataset.day = next && next.once ? next.key : '';
   $('weekCardNote').textContent = prog.state === 'during' ? `Week ${prog.week} of ${prog.weeks}` : prog.state === 'before' ? `Starts ${fmtDate(state.sem.start)}` : 'Semester over';
   renderStrip(next);
   renderRecent();
 }
+$('nextRemove').addEventListener('click', () => { state.once = dropOneOff(state.once, $('nextRemove').dataset.day); draft.done = ''; save(); renderTab(); });
 // "7:30 AM" -> ["7:30", "AM"]; a 24-hour clock has no second part.
 const splitTime = (hhmm) => { const s = fmtHM(hhmm), m = /^([\d:.]+)\s*(.*)$/.exec(s); return m ? [m[1], m[2]] : [s, '']; };
 function renderStrip(next) {
@@ -667,6 +721,7 @@ function renderStrip(next) {
     cell.classList.toggle('next', !!next && next.key === key);
     cell.classList.toggle('off', !a.time);
     cell.classList.toggle('past', !!a.time && atTime(key, a.time) <= now);
+    cell.classList.toggle('once', !!a.once && !!a.time);
     const [hm, ap] = a.time ? splitTime(a.time) : [a.reason === 'break' ? 'Break' : 'Off', ''];
     cell.append(el('span', 'stripName', DAY_SHORT[dateOf(key).getDay()]), el('span', 'stripTime', hm), el('span', 'stripAp', ap));
     cell.title = `${DAY_LONG[dateOf(key).getDay()]}: ${a.time ? fmtHM(a.time) : 'no alarm'}`;
@@ -674,7 +729,7 @@ function renderStrip(next) {
   }
 }
 function renderRecent() {
-  const log = loadLog().slice(0, 12), box = $('recentList');
+  const log = loadLog().slice(0, 6), box = $('recentList');
   const n = streakNow();
   $('streakNote').textContent = n ? `🔥 ${n}-day streak` : '';
   box.textContent = '';
@@ -692,13 +747,6 @@ function renderRecent() {
     box.append(row);
   }
 }
-// A one-day change isn't part of the wake link, so it doesn't make the link out of date.
-onCommit($('onceTime'), (v) => {
-  const base = nextAlarm(state.sem, null);
-  state.once = { day: base ? base.key : addDays(todayKey(), 1), time: v };
-  save(); renderTab();
-});
-$('onceUndo').addEventListener('click', () => { state.once = null; save(); renderTab(); });
 $('lockChip').addEventListener('click', () => openLockSheet());
 
 // WEEK: seven rows, made once and updated in place, so a redraw never closes a time you're setting.
@@ -724,6 +772,18 @@ function makeDayRow(dow) {
 }
 function renderWeek() {
   $('ready').value = String(state.sem.ready);
+  state.once = cleanOneOffs(state.once);
+  const ones = state.once.filter((o) => o.time), list = $('oneOffRows');
+  list.textContent = '';
+  for (const o of ones) {
+    const row = el('div', 'oneOffRow');
+    const del = el('button', 'chipDel', 'Remove');
+    del.type = 'button';
+    del.addEventListener('click', () => { state.once = dropOneOff(state.once, o.day); save(); renderTab(); });
+    row.append(el('span', '', `${dayWord(o.day)} ${fmtDate(o.day)} · ${fmtHM(o.time)}`), del);
+    list.append(row);
+  }
+  $('oneOffCard').classList.toggle('hidden', !ones.length);
   if (!weekRows.length) for (const dow of WEEK_ORDER) weekRows.push(makeDayRow(dow));
   for (const r of weekRows) {
     const d = state.sem.days[r.dow], w = wakeFor(state.sem, r.dow);
@@ -837,7 +897,20 @@ function renderSettings() {
     : `Type a short line, like "I am up for ${state.sem.classes[0]?.name || 'Calc II'}". Small typos are fine.`;
   $('sirenMax').value = String(state.sirenMax);
   $('ramp').value = String(state.ramp);
+  renderVoices();
 }
+// The voice list, most natural first. "Best available" follows whatever voices the phone has.
+function renderVoices() {
+  const sel = $('voicePick'), vs = speech.voices();
+  sel.textContent = '';
+  const auto = el('option', '', vs[0] ? `Best available (${vs[0].name})` : 'Best available');
+  auto.value = '';
+  sel.append(auto);
+  for (const v of vs) { const o = el('option', '', `${v.name}${v.localService ? '' : ' (online)'}`); o.value = v.voiceURI; sel.append(o); }
+  sel.value = vs.some((v) => v.voiceURI === state.voice) ? state.voice : '';
+}
+$('voicePick').addEventListener('change', () => { state.voice = $('voicePick').value; save(); speech.pickVoice(); speech.stop(); speech.say(morningLine()); });
+$('voiceTest').addEventListener('click', () => { speech.pickVoice(); speech.stop(); speech.say(morningLine()); });
 $('name').addEventListener('change', () => { state.name = $('name').value.replace(/\s+/g, ' ').trim().slice(0, 24); touch(); });
 $('stopWith').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; state.stopWith = b.dataset.v; touch(); poseStatus(); });
 $('sirenMax').addEventListener('change', () => { state.sirenMax = Number($('sirenMax').value); touch(); });
@@ -925,7 +998,7 @@ $('copyLink').addEventListener('click', () => {
 
 function wipeAll() {
   for (const k of [KEY, LOG_KEY]) localStorage.removeItem(k);
-  Object.assign(state, { name: '', stopWith: 'type', ramp: 40, sirenMax: 4, once: null, sem: cleanSemester(null), editedAt: Date.now(),
+  Object.assign(state, { name: '', stopWith: 'type', ramp: 40, sirenMax: 4, once: [], voice: '', lastSet: '', sem: cleanSemester(null), editedAt: Date.now(),
     clockSig: '', linkAt: 0, shortcutDone: false, verifiedAt: 0 });
   save(); renderTab();
   $('wipeNote').textContent = 'Deleted. alarmMe is back to a blank semester.';
@@ -950,12 +1023,12 @@ $('flip').addEventListener('click', () => { state.facing = state.facing === 'use
 $('back').addEventListener('click', () => { speech.stop(); show('setup'); showTab('today'); });
 $('ringAnyway').addEventListener('click', () => {
   state.lastDoneAt = null; state.fromWake = true; state.practice = true; save();
-  audio.unlock(); speech.say(' ', { volume: 0 });
+  audio.unlock();
   ring({ key: todayKey(), scheduledAt: null });
 });
 $('armed').addEventListener('click', (e) => { if (e.target.closest('#disarm')) return; keepAwake().then(updateArmed); audio.ensure(); });
 $('gate').addEventListener('click', () => {
-  hideGate(); audio.unlock(); speech.say(' ', { volume: 0 }); keepAwake().then(updateArmed);
+  hideGate(); audio.unlock(); keepAwake().then(updateArmed);
   if (state.ringingSince) { audio.level = -1; escalate(); } else if (state.alarmAt) { show('armed'); updateArmed(); }
 });
 document.addEventListener('visibilitychange', () => {
@@ -988,12 +1061,12 @@ function boot() {
   const now = Date.now();
   if (wake) {
     state.alarmAt = null; state.fromWake = true; state.practice = false; save();
-    const key = todayKey(), a = alarmOn(state.sem, state.once, key);
+    const w = wakeToday(state.sem, state.once, new Date(now));
     if (state.lastDoneAt && now - state.lastDoneAt < ALREADY_UP_MS) {
       showQuiet('You\'re already up.', `You turned alarmMe off at ${fmtTime(state.lastDoneAt)}. Your Clock backups still ring unless you switch them off there.`, { up: true });
     } else if (state.ringingSince && now - state.ringingSince < RING_MAX_AGE) startRinging();
-    else if (!a.time) showQuiet(...(QUIET[a.reason] || QUIET.none));
-    else ring({ key, scheduledAt: Math.min(now, atTime(key, a.time)) }); // sound needs one tap first (iPhone); the gate asks
+    else if (!w.ring) showQuiet(...QUIET[w.reason]);
+    else ring({ key: w.key, scheduledAt: w.scheduledAt }); // sound needs one tap first (iPhone); the gate asks
   } else if (state.ringingSince && now - state.ringingSince < RING_MAX_AGE) {
     startRinging();
   } else if (state.alarmAt && now >= state.alarmAt && now - state.alarmAt < RING_MAX_AGE) {

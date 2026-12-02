@@ -11,7 +11,7 @@ export const DAY_LETTER = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 export const WEEK_ORDER = [1, 2, 3, 4, 5, 6, 0]; // Monday first, like a class timetable
 export const READY_CHOICES = [30, 45, 60, 75, 90, 120]; // minutes between the alarm and the first class
 export const MODES = ['auto', 'manual', 'off'];     // auto = from your first class that day
-export const LIMITS = { className: 40, place: 30, classes: 20, breaks: 12 };
+export const LIMITS = { className: 40, place: 30, classes: 20, breaks: 12, oneOffs: 14 };
 
 const okTime = (t) => (/^([01]\d|2[0-3]):[0-5]\d$/.test(t || '') ? t : null);
 const okDate = (s) => {
@@ -92,11 +92,15 @@ export const weekPlan = (sem) => Array.from({ length: 7 }, (_, dow) => ({ dow, .
 export const inSemester = (sem, key) => key >= sem.start && key <= sem.end;
 export const breakOn = (sem, key) => sem.breaks.find((b) => key >= b.from && key <= b.to) || null;
 
+// One-time alarms: { day, time | null } sets that date's alarm (instead of the weekly one), or skips
+// it when time is null. `once` is one of them, or a list (at most one per date).
+const onceList = (once) => (Array.isArray(once) ? once : once ? [once] : []).filter((o) => o && typeof o.day === 'string');
+const onceOn = (once, key) => onceList(once).find((o) => o.day === key) || null;
+
 // The alarm for one date: { time | null, source, first, once, reason }.
-// once = { day, time | null } is a one-day change: a different time, or null to skip that day.
 export function alarmOn(sem, once, key) {
-  const dow = dateOf(key).getDay();
-  if (once && once.day === key) return { time: okTime(once.time), source: 'once', first: firstClass(sem, dow), once: true, reason: once.time ? 'once' : 'skipped' };
+  const dow = dateOf(key).getDay(), o = onceOn(once, key);
+  if (o) return { time: okTime(o.time), source: 'once', first: firstClass(sem, dow), once: true, reason: o.time ? 'once' : 'skipped' };
   if (!inSemester(sem, key)) return { time: null, source: 'off', first: null, once: false, reason: key < sem.start ? 'before' : 'after' };
   if (breakOn(sem, key)) return { time: null, source: 'off', first: null, once: false, reason: 'break' };
   const w = wakeFor(sem, dow);
@@ -106,7 +110,7 @@ export function alarmOn(sem, once, key) {
 // The next alarm after `now`: { at, key, day, time, source, first, once } or null (semester over, nothing on).
 export function nextAlarm(sem, once, now = new Date()) {
   const today = dayKeyOf(now);
-  const last = [sem.end, once && once.day].filter(Boolean).sort().pop();
+  const last = [sem.end, ...onceList(once).map((o) => o.day)].sort().pop();
   const span = Math.min(400, Math.max(0, daysBetween(today, last)));
   for (let i = 0; i <= span; i++) {
     const key = addDays(today, i);
@@ -120,6 +124,28 @@ export function nextAlarm(sem, once, now = new Date()) {
 
 // A one-day change is dropped once its day has passed.
 export const cleanOnce = (once, now = new Date()) => (once && okDate(once.day) && once.day >= dayKeyOf(now) ? { day: once.day, time: okTime(once.time) } : null);
+
+// The list of one-time alarms, cleaned: valid, not in the past, one per date, by date, at most 14.
+export function cleanOneOffs(list, now = new Date()) {
+  const byDay = new Map();
+  for (const o of onceList(list)) { const c = cleanOnce(o, now); if (c) byDay.set(c.day, c); }
+  return [...byDay.values()].sort((a, b) => (a.day < b.day ? -1 : 1)).slice(0, LIMITS.oneOffs);
+}
+// Sets (or, with time null, skips) one date's alarm; replaces anything already set for that date.
+export const setOneOff = (list, day, time, now = new Date()) => cleanOneOffs([...onceList(list).filter((o) => o.day !== day), { day, time }], now);
+export const dropOneOff = (list, day, now = new Date()) => cleanOneOffs(onceList(list).filter((o) => o.day !== day), now);
+
+// What alarmMe does when the Shortcut opens it (a Clock alarm just went off): it rings, unless today
+// is a day the Clock app can't know is off (a break, outside the semester, a skipped day).
+// A Clock alarm on any other day means you want to get up, even if this copy of alarmMe has no
+// alarm that day (an alarm set in the Home Screen copy isn't in Safari's copy).
+// Returns { ring: true, key, scheduledAt } or { ring: false, key, reason }.
+export const QUIET_REASONS = ['break', 'before', 'after', 'skipped'];
+export function wakeToday(sem, once, now = new Date()) {
+  const key = dayKeyOf(now), a = alarmOn(sem, once, key);
+  if (QUIET_REASONS.includes(a.reason)) return { ring: false, key, reason: a.reason };
+  return { ring: true, key, scheduledAt: a.time ? Math.min(now.getTime(), atTime(key, a.time)) : now.getTime() };
+}
 
 // ---------------------------------------------------------------- the iPhone Clock setup
 // The Clock alarms to make once a semester: one per distinct time, repeating on its days, each
