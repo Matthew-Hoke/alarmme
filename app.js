@@ -351,6 +351,19 @@ function escalate() {
   if (calm) lvl = Math.min(lvl, 1);
   audio.setLevel(lvl);
   document.body.dataset.level = String(Math.max(0, audio.level)); // the screen flashes with what's playing
+  showLevel(Math.max(0, audio.level));
+}
+// The level as pips and words, so it doesn't depend on the colour or the flashing.
+const LEVEL_WORDS = ['Soft', 'Rising', 'Loud', 'Louder', 'Max'];
+let shownLevel = -1;
+function showLevel(n) {
+  const of = Math.min(5, state.sirenMax + 1), key = n * 10 + of;
+  if (key === shownLevel) return;
+  shownLevel = key;
+  [...$('ringPips').children].forEach((p, i) => { p.classList.toggle('on', i <= n); p.classList.toggle('hidden', i >= of); });
+  const text = `Level ${n + 1} of ${of} · ${LEVEL_WORDS[n] || ''}`;
+  $('ringLevelText').textContent = text;
+  $('ringLevel').setAttribute('aria-label', text);
 }
 
 // ---------------------------------------------------------------- check: type it
@@ -489,7 +502,23 @@ const loadLog = () => safeJSON(localStorage.getItem(LOG_KEY)) || [];
 function addLog(entry) { const log = [entry, ...loadLog()].slice(0, 400); try { localStorage.setItem(LOG_KEY, JSON.stringify(log)); } catch {} return log; }
 const firstHits = (log) => new Set(log.filter((e) => e.first).map((e) => e.key));
 const streakNow = () => alarmStreak(state.sem, firstHits(loadLog()));
-const streakText = (n) => (n > 1 ? `🔥 ${n} alarm days in a row up on the first alarm` : n === 1 ? '🔥 Up on the first alarm. Do it again next time to start a streak.' : '');
+const streakText = (n) => (n > 1 ? `${n} alarm days in a row up on the first alarm` : n === 1 ? 'Up on the first alarm. Do it again next time to start a streak.' : '');
+// The ring on the done screen: of the last 7 days that had an alarm, how many you were up on the first one.
+function renderWeekRing() {
+  const hits = firstHits(loadLog());
+  let had = 0, up = 0;
+  for (let i = 0, key = todayKey(); i < 7; i++, key = addDays(key, -1)) {
+    const hit = hits.has(key);
+    if (hit || alarmOn(state.sem, null, key).time) { had++; if (hit) up++; }
+  }
+  $('weekRing').classList.toggle('hidden', !had);
+  if (!had) return;
+  const c = 2 * Math.PI * 42;
+  $('weekRingArc').setAttribute('stroke-dasharray', `${(c * up / had).toFixed(1)} ${c.toFixed(1)}`);
+  $('weekRingArc').classList.toggle('hidden', !up);
+  $('weekRingNum').textContent = `${up}/${had}`;
+  $('weekRingText').textContent = `Up on the first alarm ${up} of ${had} alarm day${had === 1 ? '' : 's'}`;
+}
 
 function renderClassList(el, key, emptyText) {
   el.textContent = '';
@@ -536,6 +565,7 @@ function finishAlarm({ emergency = false, motion = false } = {}) {
     setTimeout(() => { if (current === 'done') sayMorning(); }, 600); // the alarm has stopped: now the phone's voice can talk
   }
   $('streak').classList.toggle('hidden', !$('streak').textContent);
+  renderWeekRing();
   $('doneCheck').classList.toggle('stop', emergency);
   replay($('doneCheck'), 'draw');
   $('doneLabel').textContent = `${dayWord(key)}'s classes`;
@@ -554,6 +584,7 @@ function showQuiet(title, info, { up = false } = {}) {
   $('badge').classList.add('hidden');
   $('streak').textContent = streakText(streakNow());
   $('streak').classList.toggle('hidden', !$('streak').textContent);
+  renderWeekRing();
   $('doneLabel').textContent = 'Today\'s classes';
   renderClassList($('doneClasses'), todayKey(), 'No classes today.');
   renderDoneWx(todayKey());
@@ -771,6 +802,17 @@ $('setAlarm').addEventListener('click', () => {
   replay($('nextCard'), 'flash');
 });
 
+// The night arc on the next-alarm card: the last 12 hours before the alarm, with "now" moving along it.
+function renderArc(next) {
+  const left = next ? next.at - Date.now() : 0, on = !!next && left > 0 && left <= 24 * 3600e3;
+  $('nightArc').classList.toggle('hidden', !on);
+  if (!on) return;
+  const t = 1 - Math.min(1, left / (12 * 3600e3)), u = 1 - t;
+  $('arcNow').setAttribute('cx', (u * u * 8 + 2 * u * t * 175 + t * t * 342).toFixed(1));
+  $('arcNow').setAttribute('cy', (u * u * 72 + 2 * u * t * -24 + t * t * 72).toFixed(1));
+  $('arcText').textContent = `${fmtIn(left)} until you're up`;
+  $('arcWake').textContent = fmtTime(next.at);
+}
 function renderToday() {
   state.once = cleanOneOffs(state.once);
   const next = nextAlarm(state.sem, state.once);
@@ -788,6 +830,7 @@ function renderToday() {
     $('nextDay').textContent = ''; $('nextIn').textContent = '';
     $('nextInfo').textContent = prog.state === 'after' && state.sem.classes.length ? 'The semester is over. Set an alarm below.' : 'Set one below, or add your classes.';
   }
+  renderArc(next);
   $('nextRemove').classList.toggle('hidden', !(next && next.once));
   $('nextRemove').dataset.day = next && next.once ? next.key : '';
   $('setDone').textContent = setDoneText;
@@ -1021,7 +1064,7 @@ function renderStrip(next) {
 function renderRecent() {
   const log = loadLog().slice(0, 6), box = $('recentList');
   const n = streakNow();
-  $('streakNote').textContent = n ? `🔥 ${n}-day streak` : '';
+  $('streakNote').textContent = n ? `${n}-day streak` : '';
   box.textContent = '';
   if (!log.length) { box.append(el('p', 'empty', 'Nothing yet. Every alarm you turn off shows up here.')); return; }
   for (const e of log) {

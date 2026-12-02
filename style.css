@@ -5,7 +5,7 @@
    Type: display = thin system numerals (SF Pro on iPhone); ui = system text; mono = SF Mono. */
 :root {
   --bg: #060708; --panel: #0f1113; --panel2: #16191c; --line: #22262a; --line2: #30353b;
-  --text: #ece7dc; --muted: #8f939a; --faint: #5d6168; --dim: #3a3e44;
+  --text: #ece7dc; --muted: #8f939a; --faint: #7c8088; --dim: #3a3e44;
   --accent: #d6f74a; --accent-ink: #0b0c06; --accent-deep: #161b07; --accent-mid: #5a6b1d; --accent-soft: #b7d23c;
   --red: #ff3b4e; --warn: #ffb020; --warn-deep: #3a2a0b;
   --ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
@@ -49,7 +49,7 @@ button:focus-visible { outline: 1.5px solid var(--accent); outline-offset: 2px; 
 .warnNote { color: var(--warn); }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
 .card h2 { margin-top: 2px; }
-.card h2 em { font: 400 13px var(--ui); font-style: normal; text-transform: none; letter-spacing: 0; color: var(--accent); margin-left: 6px; }
+.card h2 em { font: 400 13px var(--ui); font-style: normal; text-transform: none; letter-spacing: 0; color: var(--muted); margin-left: 6px; }
 .cardHead { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .field { display: flex; flex-direction: column; gap: 6px; font-size: 14px; color: var(--muted); }
 .row { display: flex; gap: 10px; }
@@ -65,7 +65,7 @@ button:focus-visible { outline: 1.5px solid var(--accent); outline-offset: 2px; 
 .linkBtn { background: none; color: var(--accent); font-weight: 600; padding: 0; font-size: 14px; }
 .seg { display: flex; gap: 4px; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 3px; }
 .seg button { flex: 1; background: transparent; color: var(--muted); padding: 10px 6px; border-radius: 9px; font-size: 15px; font-weight: 600; }
-.seg button.on { background: var(--panel2); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent-mid); }
+.seg button.on { background: var(--text); color: var(--bg); }
 .status { font-size: 14px; color: var(--muted); }
 .status.ok { color: var(--accent); }
 .status.bad { color: var(--warn); }
@@ -76,14 +76,14 @@ button:focus-visible { outline: 1.5px solid var(--accent); outline-offset: 2px; 
 .tabpanel { max-width: 560px; margin: 0 auto; padding: calc(env(safe-area-inset-top) + 16px) 18px calc(var(--tabbar) + 22px); display: flex; flex-direction: column; gap: 12px; }
 .tabHead { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 6px 0 4px; }
 .tabHead h1 { font: 300 34px/1.1 var(--display); letter-spacing: -.6px; margin: 0; }
-.headNote { font: 500 11px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--accent); text-align: right; }
+.headNote { font: 500 11px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); text-align: right; }
 .tabbar {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 8; height: var(--tabbar); padding: 0 6px env(safe-area-inset-bottom);
   display: flex; background: #08090a; border-top: 1px solid var(--line);
 }
-.tabbar button { flex: 1; background: transparent; color: var(--faint); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; font: 500 10px var(--mono); letter-spacing: .1em; text-transform: uppercase; min-height: 56px; }
+.tabbar button { flex: 1; background: transparent; color: var(--muted); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; font: 500 12px var(--mono); letter-spacing: .05em; text-transform: uppercase; min-height: 56px; }
 .tabbar svg { width: 23px; height: 23px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-.tabbar button.on { color: var(--text); }
+.tabbar button.on { color: var(--text); font-weight: 700; }
 .tabbar button.on svg { stroke: var(--accent); }
 
 /* ---------------------------------------------------------------- TODAY: the clock */
@@ -145,7 +145,7 @@ button:focus-visible { outline: 1.5px solid var(--accent); outline-offset: 2px; 
 .wxHiLo { font: 500 12px var(--mono); letter-spacing: .06em; color: var(--muted); }
 .wxWake { font-size: 14px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 9px; }
 .wxWake:empty { display: none; }
-.wxWake b { font: 500 11px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--accent); margin-right: 6px; }
+.wxWake b { font: 500 11px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); margin-right: 6px; }
 .wxCard.empty .wxIcon { stroke: var(--accent); }
 .wxCard.empty .wxTemp { display: none; }
 .wxCard.stale .wxTemp, .wxCard.stale .wxText { color: var(--muted); }
@@ -153,7 +153,7 @@ button:focus-visible { outline: 1.5px solid var(--accent); outline-offset: 2px; 
 /* the morning reading: the quote set like a line from an old book; the story opens on a tap */
 .readCard { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 13px 16px 10px; display: flex; flex-direction: column; gap: 8px; }
 .readQuote { margin: 6px 0 0; position: relative; padding-left: 20px; font: italic 400 20px/1.45 var(--serif); color: var(--text); text-wrap: pretty; }
-.readQuote::before { content: '\201C'; position: absolute; left: -2px; top: -6px; font: 400 40px/1 var(--serif); color: var(--accent); }
+.readQuote::before { content: '\201C'; position: absolute; left: -2px; top: -6px; font: 400 40px/1 var(--serif); color: var(--faint); }
 .readWho { font: 500 11.5px/1.4 var(--mono); letter-spacing: .05em; color: var(--muted); padding-left: 20px; }
 .readPractice { font: 300 26px/1.15 var(--display); letter-spacing: -.3px; margin-top: 4px; }
 .readCard.practice .readQuote { font: 400 17px/1.5 var(--ui); padding-left: 0; }
@@ -162,7 +162,7 @@ button:focus-visible { outline: 1.5px solid var(--accent); outline-offset: 2px; 
 .readMore { border-top: 1px solid var(--line); margin-top: 4px; }
 .readMore summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; padding: 12px 0 4px; font: 500 11px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--accent); }
 .readMore summary::-webkit-details-marker { display: none; }
-.readMore summary::after { content: '\203A'; font: 300 22px/1 var(--ui); color: var(--accent); transform: rotate(90deg); transition: transform .3s var(--spring, ease); }
+.readMore summary::after { content: '\203A'; font: 300 22px/1 var(--ui); color: var(--muted); transform: rotate(90deg); transition: transform .3s var(--spring, ease); }
 .readMore[open] summary::after { transform: rotate(-90deg); }
 .readStory { margin: 8px 0 0; font: 400 16px/1.62 var(--ui); color: #d6d1c6; -webkit-user-select: text; user-select: text; }
 .readFoot { margin: 10px 0 4px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 14px; font-size: 12.5px; color: var(--muted); }
@@ -170,7 +170,7 @@ button:focus-visible { outline: 1.5px solid var(--accent); outline-offset: 2px; 
 .readNext { align-self: flex-start; font-size: 14px; padding: 6px 0 4px; }
 .themePick { display: flex; flex-wrap: wrap; gap: 6px; }
 .themePick button { background: var(--bg); border: 1px solid var(--line); color: var(--muted); border-radius: 999px; padding: 10px 14px; font: 600 11px var(--mono); letter-spacing: .06em; text-transform: uppercase; }
-.themePick button.on { background: var(--accent-deep); color: var(--accent); border-color: var(--accent); }
+.themePick button.on { background: var(--text); color: var(--bg); border-color: var(--text); }
 
 /* the next 7 days: a tap opens Week */
 .weekCard { text-align: left; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 13px 12px 12px; display: flex; flex-direction: column; gap: 10px; color: var(--text); width: 100%; }
@@ -191,7 +191,7 @@ button:focus-visible { outline: 1.5px solid var(--accent); outline-offset: 2px; 
 
 /* recent alarms */
 .recentCard { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 13px 16px 6px; display: flex; flex-direction: column; gap: 4px; }
-.streakNote { font: 500 11px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--accent); white-space: nowrap; }
+.streakNote { font: 500 11px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--text); white-space: nowrap; }
 .recentList { display: flex; flex-direction: column; }
 .recentRow { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); }
 .recentRow:first-child { border-top: 0; }
@@ -207,7 +207,7 @@ button:focus-visible { outline: 1.5px solid var(--accent); outline-offset: 2px; 
 .classList { display: flex; flex-direction: column; gap: 2px; min-height: 0; overflow: hidden; }
 .classItem { display: flex; gap: 12px; align-items: baseline; padding: 8px 0; border-top: 1px solid var(--line); }
 .classItem:first-child { border-top: 0; }
-.classTime { flex: 0 0 92px; white-space: nowrap; font: 500 14px var(--mono); font-variant-numeric: tabular-nums; color: var(--accent); }
+.classTime { flex: 0 0 92px; white-space: nowrap; font: 500 14px var(--mono); font-variant-numeric: tabular-nums; color: var(--text); }
 .className { font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .classPlace { color: var(--muted); font-size: 14px; white-space: nowrap; }
 .empty { color: var(--muted); font-size: 16px; }
@@ -221,7 +221,7 @@ button:focus-visible { outline: 1.5px solid var(--accent); outline-offset: 2px; 
 #newTime { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; padding: 0; border: 0; min-height: 0; }
 .dayChips { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
 .dayChips button { background: var(--bg); border: 1px solid var(--line); color: var(--muted); border-radius: 10px; padding: 10px 0; font: 600 11px var(--mono); letter-spacing: .04em; text-transform: uppercase; min-width: 0; overflow: hidden; }
-.dayChips button.on { background: var(--accent-deep); color: var(--accent); border-color: var(--accent); }
+.dayChips button.on { background: var(--text); color: var(--bg); border-color: var(--text); }
 .weekToggle { display: flex; align-items: center; gap: 12px; background: transparent; padding: 4px 2px; text-align: left; font-size: 16px; color: var(--text); }
 .weekToggle .switch { position: relative; width: 46px; height: 28px; flex: 0 0 46px; border-radius: 999px; background: var(--dim); transition: background-color .2s; }
 .weekToggle .switch::after { content: ''; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: #ece7dc; transition: transform .38s var(--spring, ease); }
@@ -241,7 +241,7 @@ button:focus-visible { outline: 1.5px solid var(--accent); outline-offset: 2px; 
 .wxResults button:first-child { border-top: 0; }
 .wxResults button::after { content: '\203A'; color: var(--faint); font-size: 20px; line-height: 1; }
 .wxShowing { display: flex; align-items: baseline; gap: 10px; font-size: 16px; padding: 10px 12px; border: 1px solid var(--accent-mid); border-radius: 12px; background: var(--accent-deep); }
-.wxShowing .lbl { color: var(--accent); }
+.wxShowing .lbl { color: var(--muted); }
 
 /* ---------------------------------------------------------------- WEEK */
 .rows { display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
@@ -250,7 +250,7 @@ button:focus-visible { outline: 1.5px solid var(--accent); outline-offset: 2px; 
 .dayText { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .dayName { font-size: 17px; font-weight: 500; }
 .daySub { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.daySub b { font: 600 10px var(--mono); letter-spacing: .12em; color: var(--accent); }
+.daySub b { font: 600 10px var(--mono); letter-spacing: .12em; color: var(--text); }
 .dayRow.off .dayName, .dayRow.off input { color: var(--faint); }
 .dayRow.off .daySub b { color: var(--faint); }
 .dayRow input[type=time] { width: 118px; flex: 0 0 auto; font: 300 20px var(--display); padding: 7px 8px; min-height: 0; text-align: center; background: var(--bg); }
@@ -268,7 +268,7 @@ button:focus-visible { outline: 1.5px solid var(--accent); outline-offset: 2px; 
 .classRow .daySub { display: block; }
 .dayPick { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
 .dayPick button { background: var(--bg); border: 1px solid var(--line); color: var(--muted); border-radius: 10px; padding: 11px 0; font: 600 12px var(--mono); letter-spacing: .04em; }
-.dayPick button.on { background: var(--accent-deep); color: var(--accent); border-color: var(--accent); }
+.dayPick button.on { background: var(--text); color: var(--bg); border-color: var(--text); }
 .breakRow { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 0; border-top: 1px solid var(--line); font-size: 16px; }
 .breakRow:first-child { border-top: 0; }
 .chipDel { background: transparent; border: 1px solid var(--line2); color: var(--muted); border-radius: 999px; padding: 6px 12px; font-size: 13px; font-weight: 600; }
@@ -278,7 +278,7 @@ button:focus-visible { outline: 1.5px solid var(--accent); outline-offset: 2px; 
 .clockList li { background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 9px 12px; display: grid; grid-template-columns: auto 1fr; column-gap: 12px; align-items: baseline; }
 .clockList .t { font: 300 20px var(--display); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .clockList .b { grid-column: 1 / -1; color: var(--muted); font-size: 13px; }
-.clockList .d { font: 500 12px var(--mono); color: var(--accent); text-align: right; }
+.clockList .d { font: 500 12px var(--mono); color: var(--text); text-align: right; }
 .copyRow { display: flex; gap: 6px; margin-top: 2px; }
 .copyRow input { font-size: 15px; padding: 11px 12px; border-radius: 12px; min-width: 0; }
 #wakeLink { font-size: 13px; }
@@ -332,7 +332,7 @@ body.night { background: #000000; }
 .wake { font: 800 16vw/0.95 var(--display); letter-spacing: 2px; }
 .ringNow { font: 200 min(19vw, 124px)/1 var(--display); white-space: nowrap; font-variant-numeric: tabular-nums; letter-spacing: -3px; }
 .ringClass { margin-top: 18px; background: #000000; color: #ffffff; border-radius: 18px; padding: 12px 18px; }
-.ringClass small { display: block; font: 600 11px var(--mono); letter-spacing: .18em; text-transform: uppercase; color: var(--accent); }
+.ringClass small { display: block; font: 600 11px var(--mono); letter-spacing: .18em; text-transform: uppercase; color: #c8c8d0; }
 .ringClass div { font-size: clamp(22px, 7vw, 38px); font-weight: 800; line-height: 1.1; }
 .ringClass .ringPlace { display: block; font-size: 17px; font-weight: 600; color: #c8c8d0; margin-top: 2px; }
 .ringWx { display: flex; align-items: center; gap: 10px; margin-top: 10px; background: #000000; color: #ffffff; border-radius: 999px; padding: 8px 16px 8px 12px; font-size: 18px; font-weight: 700; }
@@ -394,3 +394,26 @@ body.preview .previewTag { display: block; position: fixed; top: calc(env(safe-a
   .digital { font-size: 42px; }
   .stripDay { padding: 5px 0 4px; } .recentRow { padding: 7px 0; }
 }
+
+/* ---------------------------------------------------------------- From the redesign canvas (2026-12-02):
+   lime is for the main action and things that are on; selected chips are filled, so they read without colour. */
+.nightArc { margin: 8px 0 0; display: flex; flex-direction: column; gap: 4px; }
+.nightArc svg { width: 100%; height: auto; display: block; overflow: visible; }
+.arcTrack { fill: none; stroke: var(--line2); stroke-width: 2; }
+.arcDots { fill: none; stroke: var(--text); stroke-width: 2; stroke-dasharray: 2 7; stroke-linecap: round; }
+.arcNow { fill: var(--text); stroke: var(--panel); stroke-width: 3; }
+.arcWake { fill: var(--accent); }
+.arcWakeRing { fill: none; stroke: var(--accent-mid); stroke-width: 2; }
+.nightArc figcaption { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.arcText { color: var(--text); font-weight: 600; text-align: center; }
+.ringLevel { display: flex; flex-direction: column; align-items: center; gap: 8px; margin-top: 12px; font: 700 12px var(--mono); letter-spacing: .14em; text-transform: uppercase; }
+.pips { display: flex; gap: 6px; }
+.pips i { width: 34px; height: 8px; border-radius: 4px; border: 1.5px solid currentColor; box-sizing: border-box; }
+.pips i.on { background: currentColor; }
+.weekRing { display: flex; flex-direction: row; align-items: center; gap: 16px; }
+.weekRing svg { width: 96px; height: 96px; flex: 0 0 96px; }
+.ringTrack { fill: none; stroke: var(--line2); stroke-width: 11; }
+.ringArc { fill: none; stroke: var(--accent); stroke-width: 11; stroke-linecap: round; }
+.weekRing text { fill: var(--text); font: 300 24px var(--display); font-variant-numeric: tabular-nums; }
+.weekRingBody { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.weekRingText { font-size: 17px; font-weight: 600; line-height: 1.25; }

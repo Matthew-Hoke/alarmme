@@ -37,6 +37,16 @@
       <div class="cardHead"><span id="nextLabel" class="lbl">Next alarm</span><span id="nextIn" class="lbl lime"></span></div>
       <div class="nextMain"><span id="nextTime" class="nextTime">--:--</span><span id="nextDay" class="nextDay"></span></div>
       <div class="nextSub"><span id="nextInfo"></span> <button id="nextRemove" type="button" class="linkBtn hidden">Remove</button></div>
+      <figure id="nightArc" class="nightArc hidden">
+        <svg viewBox="0 0 350 80" aria-hidden="true">
+          <path class="arcTrack" d="M8 72 Q175 -24 342 72"/>
+          <path class="arcDots" d="M8 72 Q175 -24 342 72"/>
+          <circle class="arcWakeRing" cx="342" cy="72" r="13"/>
+          <circle class="arcWake" cx="342" cy="72" r="7"/>
+          <circle id="arcNow" class="arcNow" cx="8" cy="72" r="6"/>
+        </svg>
+        <figcaption><span>12 h out</span><span id="arcText" class="arcText"></span><span id="arcWake"></span></figcaption>
+      </figure>
     </section>
     <button id="openSet" type="button" class="big setBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Set an alarm</button>
     <p id="setDone" class="note setDone hidden"></p>
@@ -305,6 +315,10 @@
   <div class="ringWrap">
     <div class="wake">WAKE UP</div>
     <div id="ringNow" class="ringNow">--:--</div>
+    <div id="ringLevel" class="ringLevel" role="img" aria-label="">
+      <span id="ringPips" class="pips" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+      <span id="ringLevelText" aria-hidden="true"></span>
+    </div>
     <div id="ringClass" class="ringClass hidden"><small id="ringClassLabel">First class</small><div id="ringClassText"></div></div>
     <div id="ringWx" class="ringWx hidden"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="ringWxIcon" d=""/></svg><span id="ringWxText"></span></div>
     <div id="caption" class="caption" aria-live="off"></div>
@@ -355,6 +369,18 @@
     <h2 id="doneLabel">Today's classes</h2>
     <div id="doneClasses" class="classList"></div>
   </section>
+  <section id="weekRing" class="card weekRing hidden">
+    <svg viewBox="0 0 104 104" role="img" aria-labelledby="weekRingText">
+      <circle class="ringTrack" cx="52" cy="52" r="42"/>
+      <circle id="weekRingArc" class="ringArc" cx="52" cy="52" r="42" transform="rotate(-90 52 52)"/>
+      <text id="weekRingNum" x="52" y="59" text-anchor="middle"></text>
+    </svg>
+    <div class="weekRingBody">
+      <span class="lbl">Last 7 days</span>
+      <div id="weekRingText" class="weekRingText"></div>
+      <div class="note">Days with no alarm never break your streak.</div>
+    </div>
+  </section>
   <div id="streak" class="streak hidden"></div>
   <button id="ringAnyway" class="ghost hidden">Ring anyway (practice run)</button>
   <button id="back" class="big">Done</button>
@@ -370,7 +396,7 @@
 <!-- One morning reading (Today and the done screen each get a copy): the quote, who said it,
      and the story behind it, which opens on a tap. app.js fills it in. -->
 <template id="readTpl">
-  <div class="cardHead"><span class="lbl">Morning reading</span><span class="lbl lime readTheme"></span></div>
+  <div class="cardHead"><span class="lbl">Morning reading</span><span class="lbl readTheme"></span></div>
   <div class="readPractice hidden"></div>
   <blockquote class="readQuote"></blockquote>
   <div class="readWho"></div>
