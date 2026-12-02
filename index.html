@@ -33,10 +33,16 @@
       <div class="digital"><span id="nowTime">--:--</span><span id="nowAp" class="ap"></span></div>
       <div id="nowDate" class="dateLine"></div>
     </div>
+    <p id="dialHint" class="dialHint">Drag the rim of the clock to set an alarm</p>
     <section id="nextCard" class="nextCard" aria-labelledby="nextLabel">
       <div class="cardHead"><span id="nextLabel" class="lbl">Next alarm</span><span id="nextIn" class="lbl lime"></span></div>
       <div class="nextMain"><span id="nextTime" class="nextTime">--:--</span><span id="nextDay" class="nextDay"></span></div>
       <div class="nextSub"><span id="nextInfo"></span> <button id="nextRemove" type="button" class="linkBtn hidden">Remove</button></div>
+      <div id="dialSet" class="dialSet hidden">
+        <div id="dialAp" class="seg" role="group" aria-label="Morning or afternoon"><button type="button" data-v="am">AM</button><button type="button" data-v="pm">PM</button></div>
+        <button id="dialCancel" type="button" class="ghost small">Cancel</button>
+        <button id="dialOk" type="button" class="big">Set alarm</button>
+      </div>
       <figure id="nightArc" class="nightArc hidden">
         <svg viewBox="0 0 350 80" aria-hidden="true">
           <path class="arcTrack" d="M8 72 Q175 -24 342 72"/>

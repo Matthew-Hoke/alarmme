@@ -30,6 +30,20 @@ export function arcPath(a0, a1, r) {
 // The arc from now to the alarm, only when it's under 12 hours away (a 12-hour dial can't show more).
 export const sleepArc = (now, alarmAt, r = 93.5) => (alarmAt && alarmAt > now && alarmAt - now < 12 * 3600e3 ? arcPath(hourAngle(now), hourAngle(alarmAt), r) : '');
 
+// Setting an alarm by dragging the rim. The angle of a point (x, y) around a centre, clockwise from 12.
+export const pointAngle = (cx, cy, x, y) => ((Math.atan2(x - cx, cy - y) * 180) / Math.PI + 360) % 360;
+// That angle as minutes on the 12-hour dial (0 to 715), in steps of 5.
+export const dialMinutes = (deg, step = 5) => (Math.round(((((deg % 360) + 360) % 360) / 360) * 720 / step) * step) % 720;
+const apart = (a, b) => { const d = Math.abs(a - b) % 1440; return Math.min(d, 1440 - d); };
+// A dial position means two times of day (AM and PM). While dragging: the one nearer the time you
+// were on, so going past 12 flips AM/PM, like winding a clock.
+export const nearestHalf = (pos, prev) => (apart(pos, prev) <= apart(pos + 720, prev) ? pos : pos + 720);
+// On the first touch: the one that comes round sooner after now (minutes of the day).
+export function soonestHalf(pos, nowMins) {
+  const wait = (t) => ((t - nowMins + 1440) % 1440) || 1440;
+  return wait(pos) <= wait(pos + 720) ? pos : pos + 720;
+}
+
 function node(parent, tag, attrs = {}, text) {
   const e = document.createElementNS(NS, tag);
   for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v));
@@ -40,7 +54,7 @@ function node(parent, tag, attrs = {}, text) {
 
 // Draws the dial into an empty <svg>. Returns set({ now, alarmAt, date, sub }) to move it:
 // sub = { icon: path, text: '48°' } for the small dial at 6 (weather), or { label: 'TUE' }.
-export function makeDial(svg, { id = 'dial', seconds = true } = {}) {
+export function makeDial(svg, { id = 'dial', seconds = true, drag = false } = {}) {
   svg.setAttribute('viewBox', '0 0 200 200');
   const defs = node(svg, 'defs');
   const face = node(defs, 'radialGradient', { id: `${id}Face`, cx: '50%', cy: '42%', r: '62%' });
@@ -62,9 +76,14 @@ export function makeDial(svg, { id = 'dial', seconds = true } = {}) {
   for (let i = 0; i < 12; i++) {
     if (i === 3 || i === 6) continue;
     for (const off of i === 0 ? [-2.6, 2.6] : [0]) {
-      const [x1, y1] = polar(i * 30 + off, 70), [x2, y2] = polar(i * 30 + off, 81);
+      const [x1, y1] = polar(i * 30 + off, 74.5), [x2, y2] = polar(i * 30 + off, 81);
       node(svg, 'line', { x1, y1, x2, y2, class: 'index' });
     }
+  }
+  // the hours, 1 to 12, inside the markers
+  for (let i = 1; i <= 12; i++) {
+    const [x, y] = polar(i * 30, 65);
+    node(svg, 'text', { x, y: f(y + 3.2), class: 'num' }, String(i));
   }
   node(svg, 'text', { x: C, y: 52, class: 'brand' }, 'alarmMe');
   node(svg, 'text', { x: C, y: 60.5, class: 'brandSub' }, 'NO SNOOZE');
@@ -99,10 +118,13 @@ export function makeDial(svg, { id = 'dial', seconds = true } = {}) {
   }
   node(svg, 'circle', { cx: C, cy: C, r: 4.2, class: 'cap' });
   node(svg, 'circle', { cx: C, cy: C, r: 1.6, class: 'pin' });
+  // an unseen ring over the rim (from the numbers out) that you drag to set an alarm; the middle still scrolls the page
+  const grab = drag ? node(svg, 'circle', { cx: C, cy: C, r: 77, class: 'grab' }) : null;
 
   const turn = (g, a) => g.setAttribute('transform', `rotate(${f(a)} ${C} ${C})`);
   let last = {};
   return {
+    grab,
     set({ now = new Date(), alarmAt = null, sub = null } = {}) {
       const a = handAngles(now);
       turn(hour, a.h); turn(minute, a.m);

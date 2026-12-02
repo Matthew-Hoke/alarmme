@@ -354,9 +354,27 @@ try {
   await js(`speechSynthesis.cancel()`);
   await tabTo('today');
 
+  // drag the rim of the clock: a draft alarm in 5-minute steps on the card below, kept only on Set
+  await js(`(() => {
+    const g = document.querySelector('#dial .grab'), r = document.getElementById('dial').getBoundingClientRect(), d = new Date();
+    const deg = (((d.getHours() % 12) * 60 + d.getMinutes() + 20) / 720) * 360, rad = (a) => (a * Math.PI) / 180;
+    const ev = (t, a) => g.dispatchEvent(new PointerEvent(t, { bubbles: true, cancelable: true, pointerId: 1, clientX: r.left + r.width / 2 + r.width * 0.38 * Math.sin(rad(a)), clientY: r.top + r.height / 2 - r.width * 0.38 * Math.cos(rad(a)) }));
+    ev('pointerdown', deg + 20); ev('pointermove', deg + 8); ev('pointermove', deg); ev('pointerup', deg);
+  })()`);
+  ok('the clock face has its 12 numbers', (await js(`[...document.querySelectorAll('#dial .num')].map((n) => n.textContent).join(' ')`)) === '1 2 3 4 5 6 7 8 9 10 11 12');
+  ok('dragging the rim drafts an alarm about 20 minutes out', (await text('nextLabel')) === 'New alarm' && /^in (1[5-9]|2[0-5]) min/.test(await text('nextIn')) && (await js(visible('dialSet'))) === true, `${await text('nextLabel')} ${await text('nextTime')} ${await text('nextIn')}`);
+  ok('in 5-minute steps', /:\d[05]/.test(await text('nextTime')), await text('nextTime'));
+  const draftTime = await text('nextTime');
+  await click('#dialAp [data-v="' + (/AM/.test(draftTime) ? 'pm' : 'am') + '"]');
+  ok('the AM/PM switch moves it 12 hours', /^in 1[12] h/.test(await text('nextIn')), await text('nextIn'));
+  await click('#dialAp [data-v="' + (/AM/.test(draftTime) ? 'am' : 'pm') + '"]');
+  await click('#dialOk');
+  ok('Set keeps it as a one-time alarm', (await text('nextTime')) === draftTime && (await text('nextInfo')) === 'One-time alarm' && (await js(visible('dialSet'))) === false, `${await text('nextTime')} ${await text('nextInfo')}`);
+  await click('#nextRemove');
+
   // ---- 3. offline
   await js(`navigator.serviceWorker.ready.then(() => true)`);
-  await until(`caches.keys().then((k) => k.includes('alarmme-shell-v9'))`, 10000, 'the offline cache');
+  await until(`caches.keys().then((k) => k.includes('alarmme-shell-v10'))`, 10000, 'the offline cache');
   await new Promise((r) => server.close(r));
   server.closeAllConnections?.();
   errors.length = 0;

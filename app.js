@@ -5,7 +5,7 @@
 // quotes.js (the morning reading).
 // This file is the screens and the alarm itself.
 import { renderLevel, renderSilence, wavBlob, lineAt, LOOP, LINES, SR } from './sounds.js';
-import { makeDial } from './clock.js';
+import { makeDial, pointAngle, dialMinutes, nearestHalf, soonestHalf } from './clock.js';
 import { cleanPlace, cleanUnit, cleanQuery, forecastUrl, geocodeUrl, parseGeocode, parseForecast, describe, ICONS, outlook,
   hourAt, weatherAt, dayOf, isDayAt, deg, spoken, MAX_AGE, TOO_OLD } from './weather.js';
 import { THEMES, THEME_NAMES, GROUPS, GROUP_NAMES, cleanReading, readingFor, spokenReading } from './quotes.js';
@@ -715,7 +715,7 @@ const setIfIdle = (input, v) => { if (document.activeElement !== input) input.va
 // 7 days (tap: Week) and recent alarms.
 // A one-time alarm replaces that date's usual alarm. It isn't part of the wake link, so it doesn't
 // make the link out of date.
-const dial = makeDial($('dial'), { id: 'dayDial' });
+const dial = makeDial($('dial'), { id: 'dayDial', drag: true });
 const nightDial = makeDial($('nightDial'), { id: 'nightDial', seconds: false });
 const stillMotion = matchMedia('(prefers-reduced-motion: reduce)');
 let clockAlarmAt = null, clockSub = null, clockRaf = 0;
@@ -791,14 +791,68 @@ $('setAlarm').addEventListener('click', () => {
     stamp();
     hint = lockState().clockMade ? ' Update your Clock alarms to match (Settings › Lock-screen alarm).' : '';
   } else {
-    state.once = setOneOff(state.once, d.key, d.time);
-    save();
-    const inClock = lockState().clockMade && clockAlarms(state.sem).some((a) => a.time === d.time && a.days.includes(dow));
-    hint = inClock ? '' : ` With the phone locked it rings through a Clock alarm: make a one-time Clock alarm for ${fmtHM(d.time)}, or use Lock in for tonight (Settings).`;
+    hint = setOnce(d);
   }
   setDoneText = `✓ Set: ${onDay(d.key)} at ${fmtHM(d.time)}${draft.week ? `, then every ${DAY_LONG[dow]}` : ''}.${hint}`;
   draft.week = false;
   closeSheet();
+  replay($('nextCard'), 'flash');
+});
+
+// Sets a one-time alarm for d = { key, time }. Returns the note about ringing while the phone is locked.
+function setOnce(d) {
+  const dow = dateOf(d.key).getDay();
+  state.lastSet = d.time;
+  state.once = setOneOff(state.once, d.key, d.time);
+  save();
+  const inClock = lockState().clockMade && clockAlarms(state.sem).some((a) => a.time === d.time && a.days.includes(dow));
+  return inClock ? '' : ` With the phone locked it rings through a Clock alarm: make a one-time Clock alarm for ${fmtHM(d.time)}, or use Lock in for tonight (Settings).`;
+}
+
+// Drag the rim of the clock to set an alarm, in 5-minute steps. The dial is 12 hours, so the time
+// starts as whichever of AM or PM comes round sooner; dragging past 12 flips it, and so does the
+// AM/PM switch on the card. Nothing is set until you tap Set alarm.
+let dialDraft = null; // { mins }: minutes of the day
+const hhmm = (mins) => `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
+function draftNext() {
+  const time = hhmm(dialDraft.mins);
+  let key = todayKey();
+  if (atTime(key, time) <= Date.now()) key = addDays(key, 1);
+  return { at: atTime(key, time), key, time, draft: true };
+}
+function dialDrag(e) {
+  const r = $('dial').getBoundingClientRect(), now = new Date();
+  const pos = dialMinutes(pointAngle(r.left + r.width / 2, r.top + r.height / 2, e.clientX, e.clientY));
+  const mins = dialDraft ? nearestHalf(pos, dialDraft.mins) : soonestHalf(pos, now.getHours() * 60 + now.getMinutes());
+  if (dialDraft && dialDraft.mins === mins) return;
+  dialDraft = { mins };
+  setDoneText = '';
+  haptic();
+  renderToday();
+}
+if (dial.grab) {
+  let dragging = false;
+  const end = () => { dragging = false; };
+  dial.grab.addEventListener('pointerdown', (e) => { dragging = true; try { dial.grab.setPointerCapture(e.pointerId); } catch { /* fine without */ } e.preventDefault(); dialDrag(e); });
+  dial.grab.addEventListener('pointermove', (e) => { if (dragging) dialDrag(e); });
+  dial.grab.addEventListener('pointerup', end);
+  dial.grab.addEventListener('pointercancel', end);
+  dial.grab.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false }); // the rim drags the alarm, not the page
+}
+$('dialAp').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b || !dialDraft) return;
+  dialDraft = { mins: (dialDraft.mins % 720) + (b.dataset.v === 'pm' ? 720 : 0) };
+  haptic();
+  renderToday();
+});
+$('dialCancel').addEventListener('click', () => { dialDraft = null; renderToday(); });
+$('dialOk').addEventListener('click', () => {
+  if (!dialDraft) return;
+  const d = draftNext();
+  dialDraft = null;
+  setDoneText = `✓ Set: ${onDay(d.key)} at ${fmtHM(d.time)}.${setOnce(d)}`;
+  renderToday();
   replay($('nextCard'), 'flash');
 });
 
@@ -815,12 +869,13 @@ function renderArc(next) {
 }
 function renderToday() {
   state.once = cleanOneOffs(state.once);
-  const next = nextAlarm(state.sem, state.once);
+  const real = nextAlarm(state.sem, state.once);
+  const next = dialDraft ? draftNext() : real; // while you drag the clock, the card shows the alarm you're making
   clockAlarmAt = next ? next.at : null;
   const prog = semesterProgress(state.sem);
   $('nextCard').classList.toggle('none', !next);
   if (next) {
-    const why = next.once ? 'One-time alarm' : next.first && next.source === 'class' ? `${next.first.name} at ${fmtHM(next.first.time)}${next.first.place ? ` · ${next.first.place}` : ''}` : next.source === 'manual' ? 'Set by hand' : '';
+    const why = next.draft ? 'Not set yet. Tap Set alarm to keep it.' : next.once ? 'One-time alarm' : next.first && next.source === 'class' ? `${next.first.name} at ${fmtHM(next.first.time)}${next.first.place ? ` · ${next.first.place}` : ''}` : next.source === 'manual' ? 'Set by hand' : '';
     $('nextTime').textContent = fmtTime(next.at);
     $('nextDay').textContent = dayWord(next.key);
     $('nextIn').textContent = `in ${fmtIn(next.at - Date.now())}`;
@@ -831,6 +886,11 @@ function renderToday() {
     $('nextInfo').textContent = prog.state === 'after' && state.sem.classes.length ? 'The semester is over. Set an alarm below.' : 'Set one below, or add your classes.';
   }
   renderArc(next);
+  $('nextLabel').textContent = dialDraft ? 'New alarm' : 'Next alarm';
+  $('nextCard').classList.toggle('drafting', !!dialDraft);
+  $('dialSet').classList.toggle('hidden', !dialDraft);
+  $('dialHint').classList.toggle('hidden', !!dialDraft);
+  if (dialDraft) for (const b of $('dialAp').children) b.classList.toggle('on', (b.dataset.v === 'pm') === (dialDraft.mins >= 720));
   $('nextRemove').classList.toggle('hidden', !(next && next.once));
   $('nextRemove').dataset.day = next && next.once ? next.key : '';
   $('setDone').textContent = setDoneText;
@@ -840,7 +900,7 @@ function renderToday() {
   renderWeather();
   renderReading($('readCard'));
   startClock();
-  renderStrip(next);
+  renderStrip(real);
   renderRecent();
 }
 $('nextRemove').addEventListener('click', () => { state.once = dropOneOff(state.once, $('nextRemove').dataset.day); setDoneText = ''; save(); renderTab(); });

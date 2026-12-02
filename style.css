@@ -417,3 +417,14 @@ body.preview .previewTag { display: block; position: fixed; top: calc(env(safe-a
 .weekRing text { fill: var(--text); font: 300 24px var(--display); font-variant-numeric: tabular-nums; }
 .weekRingBody { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .weekRingText { font-size: 17px; font-weight: 600; line-height: 1.25; }
+
+/* numbers on the dial, and dragging its rim to set an alarm */
+.dial .num { font: 300 9.5px var(--display); fill: #d5d0c4; text-anchor: middle; font-variant-numeric: tabular-nums; }
+.dial.night .num { fill: #34373c; }
+.dial .grab { fill: none; stroke: transparent; stroke-width: 44; pointer-events: stroke; touch-action: none; cursor: grab; -webkit-tap-highlight-color: transparent; }
+.dial .grab:active { cursor: grabbing; }
+.dialHint { margin: 2px 0 0; text-align: center; font: 500 11px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--faint); }
+.nextCard.drafting { border-color: var(--accent-mid); }
+.dialSet { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+.dialSet .seg { grid-column: 1 / -1; }
+.dialSet .big, .dialSet .ghost { margin: 0; }

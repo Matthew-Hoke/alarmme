@@ -57,6 +57,9 @@ await js(`(() => {
 await send('Page.reload'); await sleep(1500);
 const tab = async (t) => { await js(`document.querySelector('#tabbar [data-tab="${t}"]').click()`); };
 await shot('1-today');
+await js(`(() => { const g = document.querySelector('#dial .grab'), r = document.getElementById('dial').getBoundingClientRect(); const ev = (t, a) => g.dispatchEvent(new PointerEvent(t, { bubbles: true, cancelable: true, pointerId: 1, clientX: r.left + r.width / 2 + r.width * 0.38 * Math.sin(a * Math.PI / 180), clientY: r.top + r.height / 2 - r.width * 0.38 * Math.cos(a * Math.PI / 180) })); ev('pointerdown', 200); ev('pointermove', 212.5); ev('pointerup', 212.5); })()`);
+await shot('1g-dial-drag');
+await js(`document.getElementById('dialCancel').click()`);
 await js(`window.scrollTo(0, 800)`); await shot('1c-today-scrolled');
 await js(`(() => { const c = document.getElementById('readCard'); c.querySelector('.readMore').open = true; window.scrollTo(0, c.offsetTop - 60); })()`); await shot('1f-reading');
 await js(`document.querySelector('#readCard .readMore').open = false; window.scrollTo(0, 0)`);

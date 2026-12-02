@@ -2,7 +2,7 @@
 // (from cdn.jsdelivr.net and storage.googleapis.com) so the hop check works offline.
 // Every file the app loads must be in FILES: test/offline.test.mjs checks that it is.
 // Change SHELL's version whenever FILES or any app file changes, so phones fetch the new copy.
-const SHELL = 'alarmme-shell-v9';
+const SHELL = 'alarmme-shell-v10';
 const CDN = 'alarmme-cdn-v1';
 const FILES = ['./', 'index.html', 'style.css', 'motion.css', 'manifest.webmanifest',
   'app.js', 'semester.js', 'link.js', 'why.js', 'hop.js', 'sounds.js', 'song.js', 'vocals.js', 'clock.js', 'weather.js', 'quotes.js',
