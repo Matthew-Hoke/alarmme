@@ -7,7 +7,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="alarmMe">
-<meta name="theme-color" content="#0a0a0b">
+<meta name="theme-color" content="#060708">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
@@ -19,42 +19,47 @@
 
 <main id="setup" class="screen">
 
-  <!-- TODAY: set a new alarm (today unless you pick another day; once unless you add it to your
-       week), the next 7 days at a glance (opens Week), recent alarms. One screen. -->
+  <!-- TODAY: the clock (a watch dial with an alarm hand and the time left to sleep), the next alarm,
+       Set an alarm (a sheet), the weather, the next 7 days (opens Week) and recent alarms. -->
   <section id="tab-today" class="tabpanel">
     <div class="previewTag">Preview · not the live alarm</div>
-    <header class="top">
-      <div class="logo">alarm<span>Me</span></div>
-      <div id="now" class="now">--:--</div>
-    </header>
     <button id="lockChip" type="button" class="statusChip" data-state="setup">
       <span class="dot" aria-hidden="true"></span><span id="lockChipText">Lock-screen alarm: set up</span><span class="chev" aria-hidden="true">›</span>
     </button>
-    <section class="setCard" aria-labelledby="setTitle">
-      <div id="setTitle" class="kicker lime">Set new alarm</div>
-      <label class="bigTime" for="newTime">
-        <span id="newTimeText">7:00 AM</span>
-        <span class="editTime" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4"/></svg></span>
-        <input id="newTime" type="time" value="07:00" aria-label="Alarm time">
-      </label>
-      <div id="newDays" class="dayChips" role="group" aria-label="Which day"></div>
-      <button id="addWeek" type="button" class="weekToggle" aria-pressed="false">
-        <span class="switch" aria-hidden="true"></span><span id="addWeekText">Add to my week</span>
-      </button>
-      <button id="setAlarm" type="button" class="big">Set alarm</button>
-      <p id="setNote" class="note"></p>
+    <div class="clockWrap">
+      <svg id="dial" class="dial" role="img" aria-label="Clock"></svg>
+    </div>
+    <div class="readout" aria-hidden="true">
+      <div class="digital"><span id="nowTime">--:--</span><span id="nowAp" class="ap"></span></div>
+      <div id="nowDate" class="dateLine"></div>
+    </div>
+    <section id="nextCard" class="nextCard" aria-labelledby="nextLabel">
+      <div class="cardHead"><span id="nextLabel" class="lbl">Next alarm</span><span id="nextIn" class="lbl lime"></span></div>
+      <div class="nextMain"><span id="nextTime" class="nextTime">--:--</span><span id="nextDay" class="nextDay"></span></div>
+      <div class="nextSub"><span id="nextInfo"></span> <button id="nextRemove" type="button" class="linkBtn hidden">Remove</button></div>
     </section>
-    <div class="nextInfo"><span id="nextInfo"></span> <button id="nextRemove" type="button" class="linkBtn hidden">Remove</button></div>
+    <button id="openSet" type="button" class="big setBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Set an alarm</button>
+    <p id="setDone" class="note setDone hidden"></p>
+    <button id="wxCard" type="button" class="wxCard empty">
+      <span class="cardHead"><span id="wxLabel" class="lbl">Weather</span><span id="wxAge" class="lbl"></span></span>
+      <span class="wxMain">
+        <svg class="wxIcon" viewBox="0 0 24 24" aria-hidden="true"><path id="wxIconPath" d=""/></svg>
+        <span id="wxTemp" class="wxTemp"></span>
+        <span class="wxWhat"><span id="wxText" class="wxText"></span><span id="wxHiLo" class="wxHiLo"></span></span>
+        <span class="chev" aria-hidden="true">›</span>
+      </span>
+      <span id="wxWake" class="wxWake"></span>
+    </button>
     <button id="weekCard" type="button" class="weekCard" aria-label="Open the weekly schedule">
-      <span class="weekHead">
-        <span class="kicker lime">Next 7 days</span>
-        <span id="weekCardNote" class="weekNote"></span>
+      <span class="cardHead">
+        <span class="lbl">Next 7 days</span>
+        <span id="weekCardNote" class="lbl weekNote"></span>
         <svg class="expand" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/></svg>
       </span>
       <span id="weekStrip" class="weekStrip"></span>
     </button>
     <section class="recentCard">
-      <header class="recentHead"><span class="kicker">Recent alarms</span><span id="streakNote" class="streakNote"></span></header>
+      <header class="cardHead"><span class="lbl">Recent alarms</span><span id="streakNote" class="streakNote"></span></header>
       <div id="recentList" class="recentList"></div>
     </section>
   </section>
@@ -119,6 +124,12 @@
       <input id="name" autocomplete="given-name" autocapitalize="words" placeholder="Your name" maxlength="24">
     </label>
     <section class="card">
+      <h2>Weather</h2>
+      <div id="wxStatus" class="lockStatus" data-state="off"><span class="dot" aria-hidden="true"></span><span id="wxStatusText">Off</span></div>
+      <p class="note">Shows the forecast for your alarm time. Uses Open-Meteo (free, no account) with a rough location; nothing else leaves the phone.</p>
+      <button id="wxSettings" type="button" class="ghost small">Choose a place</button>
+    </section>
+    <section class="card">
       <h2>Voice</h2>
       <div class="row">
         <label class="field">Says good night and good morning
@@ -164,6 +175,45 @@
     <button type="button" data-tab="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg><span>Settings</span></button>
   </nav>
 </main>
+
+<!-- Sheet: set an alarm. Today unless you pick another day; once unless you add it to your week. -->
+<div id="setSheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="setTitle">
+  <div class="sheetBox">
+    <div class="grabber" aria-hidden="true"></div>
+    <header class="sheetHead"><h2 id="setTitle">New alarm</h2><button type="button" class="sheetClose" data-close>Cancel</button></header>
+    <label class="bigTime" for="newTime">
+      <span id="newTimeText">7:00 AM</span>
+      <span class="editTime" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4"/></svg></span>
+      <input id="newTime" type="time" value="07:00" aria-label="Alarm time">
+    </label>
+    <div id="newDays" class="dayChips" role="group" aria-label="Which day"></div>
+    <button id="addWeek" type="button" class="weekToggle" aria-pressed="false">
+      <span class="switch" aria-hidden="true"></span><span id="addWeekText">Add to my week</span>
+    </button>
+    <p id="setNote" class="note"></p>
+    <button id="setAlarm" type="button" class="big">Set alarm</button>
+  </div>
+</div>
+
+<!-- Sheet: where the weather is for (your location, or a town you search), and °F or °C -->
+<div id="wxSheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="wxTitle">
+  <div class="sheetBox">
+    <div class="grabber" aria-hidden="true"></div>
+    <header class="sheetHead"><h2 id="wxTitle">Weather</h2><button type="button" class="sheetClose" data-close>Done</button></header>
+    <p class="note">The forecast for when your alarm rings: on Today, on the alarm screen, and in the good-morning voice. alarmMe asks <b>Open-Meteo</b> (free, no account) using a rough location, about 10 km. Your name and schedule stay on this phone.</p>
+    <div id="wxShowing" class="wxShowing hidden"><span class="lbl">Showing</span><span id="wxPlaceName"></span></div>
+    <button id="wxHere" type="button" class="ghost wxHere"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3"/><circle cx="12" cy="12" r="7.5"/></svg>Use my location</button>
+    <div class="orRule" aria-hidden="true"><span>or find your town</span></div>
+    <form id="wxForm" class="copyRow" role="search">
+      <input id="wxQuery" type="search" maxlength="60" autocomplete="off" autocorrect="off" enterkeyhint="search" placeholder="Town or city" aria-label="Town or city">
+      <button type="submit" class="copy">Search</button>
+    </form>
+    <div id="wxResults" class="wxResults"></div>
+    <p id="wxNote" class="note" aria-live="polite"></p>
+    <div class="field">Units<div id="wxUnit" class="seg"><button type="button" data-v="F">°F</button><button type="button" data-v="C">°C</button></div></div>
+    <button id="wxOff" type="button" class="ghost small danger hidden">Turn weather off</button>
+  </div>
+</div>
 
 <!-- Sheet: add or edit a class -->
 <div id="classSheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="classFormTitle">
@@ -232,9 +282,11 @@
 
 <main id="armed" class="screen hidden">
   <div class="armedWrap">
+    <svg id="nightDial" class="dial night" aria-hidden="true"></svg>
     <div id="armedNow" class="bigclock">--:--</div>
     <div id="armedInfo" class="armedInfo"></div>
     <div id="armedClass" class="armedClass hidden"></div>
+    <div id="armedWx" class="armedWx hidden"></div>
     <div id="armedWarn" class="armedWarn hidden"></div>
     <div class="armedHint">Keep the volume up: alarmMe rings at the media volume, not the ringer volume.</div>
   </div>
@@ -246,6 +298,7 @@
     <div class="wake">WAKE UP</div>
     <div id="ringNow" class="ringNow">--:--</div>
     <div id="ringClass" class="ringClass hidden"><small id="ringClassLabel">First class</small><div id="ringClassText"></div></div>
+    <div id="ringWx" class="ringWx hidden"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="ringWxIcon" d=""/></svg><span id="ringWxText"></span></div>
     <div id="caption" class="caption" aria-live="off"></div>
   </div>
   <button id="imup" class="ringBtn">I'm up</button>
@@ -284,6 +337,11 @@
   <h1 id="doneTitle" class="doneTitle">You're up.</h1>
   <div id="badge" class="badge hidden"></div>
   <p id="doneInfo" class="doneInfo"></p>
+  <section id="doneWx" class="card doneWx hidden">
+    <h2>Outside</h2>
+    <div class="wxMain"><svg class="wxIcon" viewBox="0 0 24 24" aria-hidden="true"><path id="doneWxIcon" d=""/></svg><span id="doneWxTemp" class="wxTemp"></span><span class="wxWhat"><span id="doneWxText" class="wxText"></span><span id="doneWxHiLo" class="wxHiLo"></span></span></div>
+    <p id="doneWxTip" class="note"></p>
+  </section>
   <section class="card">
     <h2 id="doneLabel">Today's classes</h2>
     <div id="doneClasses" class="classList"></div>

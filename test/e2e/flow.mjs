@@ -5,12 +5,14 @@
 //   3. the local server is switched off, the page reloads: the offline cache must start the app
 //   4. wake link (what the Shortcut opens), still offline: a break day stays quiet; a normal day rings
 //      until the type check passes; a backup alarm right after says "already up"
+// Weather: Open-Meteo is answered by test/e2e/fakewx.mjs inside Edge, so nothing goes online.
 // Edge's profile lives in test/e2e/.edge-profile (git-ignored) and is deleted after each run.
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, mkdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { serve } from './serve.mjs';
+import { fakeWeather, NO_WEATHER_NET } from './fakewx.mjs';
 import { suite } from '../lib/t.mjs';
 
 const { check, ok, done } = suite('flow');
@@ -44,7 +46,7 @@ const BASE = `http://127.0.0.1:${server.address().port}/`;
 rmSync(PROFILE, { recursive: true, force: true });
 mkdirSync(PROFILE, { recursive: true });
 const edge = spawn(EDGE, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${PROFILE}`, '--no-first-run', '--no-default-browser-check',
-  '--autoplay-policy=no-user-gesture-required', '--mute-audio', '--disable-extensions', '--window-size=390,844', BASE], { stdio: 'ignore' });
+  '--autoplay-policy=no-user-gesture-required', '--mute-audio', '--disable-extensions', '--window-size=390,844', NO_WEATHER_NET, BASE], { stdio: 'ignore' });
 
 let page, cleanup = async () => {};
 try {
@@ -64,6 +66,9 @@ try {
     if (m.method === 'Log.entryAdded' && m.params.entry.level === 'error' && !/favicon/.test(m.params.entry.url || '')) errors.push(m.params.entry.text);
   });
   await page.send('Runtime.enable'); await page.send('Log.enable'); await page.send('Page.enable');
+  const asked = await fakeWeather(page); // every Open-Meteo address the app asked for
+  await browser.send('Browser.grantPermissions', { origin: BASE.slice(0, -1), permissions: ['geolocation'] });
+  await page.send('Emulation.setGeolocationOverride', { latitude: 39.78, longitude: -89.66, accuracy: 30 });
 
   const js = async (expr) => {
     const r = await page.send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
@@ -92,14 +97,53 @@ try {
   const othersText = [1, 2, 3, 4, 5, 6, 0].filter((d) => d !== bio).map((d) => SHORT[d]).join(', ');
 
   // ---- 1. setup
-  await until(`document.querySelectorAll('#newDays button').length === 7 && /\\d/.test(document.getElementById('newTimeText').textContent)`, 10000, 'the Today tab');
+  await until(`/\\d/.test(document.getElementById('nowTime').textContent) && document.querySelectorAll('#dial .tick').length === 60`, 10000, 'the Today tab');
   ok('starts on Today', await js(visible('tab-today')));
-  check('Set new alarm starts on today', await js(`document.querySelector('#newDays button.on').textContent`), 'Today');
-  check('and as a one-time alarm, not weekly', await js(`document.getElementById('addWeek').getAttribute('aria-pressed')`), 'false');
-  check('nothing set yet: says so', await text('nextInfo'), 'No alarms yet. Set one above, or add your classes.');
+  check('the clock face: a 60-tick minute track, 10 hour markers (a double one at 12)', [await js(`document.querySelectorAll('#dial .tick').length`), await js(`document.querySelectorAll('#dial .index').length`)], [60, 11]);
+  check('the digital time under it is the time now', await text('nowTime'), await js(`new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).replace(/\\s*[AP]M$/i, '')`));
+  const handNow = await js(`(() => { const d = new Date(); return ((d.getHours() % 12) * 30 + d.getMinutes() / 2) % 360; })()`);
+  const handDrawn = await js(`Number(/rotate\\(([\\d.]+)/.exec(document.querySelector('#dial .hourHand').getAttribute('transform'))[1])`);
+  ok('the hour hand points at the time', Math.abs(handDrawn - handNow) < 1 || Math.abs(handDrawn - handNow) > 359, `${handDrawn} vs ${handNow}`);
+  const s1 = await js(`document.querySelector('#dial .secondHand').getAttribute('transform')`);
+  await sleep(300);
+  ok('the seconds hand sweeps', s1 !== await js(`document.querySelector('#dial .secondHand').getAttribute('transform')`));
+  check('nothing set yet: says so', [await text('nextTime'), await text('nextInfo')], ['No alarm', 'Set one below, or add your classes.']);
+  ok('no alarm hand without an alarm', await js(`getComputedStyle(document.querySelector('#dial .alarmHand')).display === 'none'`));
+  ok('weather starts off, as an offer', await js(`document.getElementById('wxCard').classList.contains('empty')`) && (await text('wxText')) === 'Add your local weather');
+  check('nothing goes to Open-Meteo until you pick a place', asked.length, 0);
   ok('no Preview tag on its own site', !(await js(`document.body.classList.contains('preview')`)));
   check('lock-screen status starts at 0 of 4', await text('lockChipText'), 'Lock-screen alarm: set up (0 of 4)');
   const sheetOpen = (id) => js(`document.getElementById('${id}').classList.contains('open')`);
+
+  // ---- weather: search a town, pick it, the forecast comes in
+  await click('#wxCard');
+  ok('the weather sheet opens', await sheetOpen('wxSheet'));
+  await js(`(() => { document.getElementById('wxQuery').value = 'Nowhereville'; document.getElementById('wxForm').requestSubmit(); })()`);
+  await until(`document.getElementById('wxNote').textContent.startsWith('No town')`, 5000, 'no towns found');
+  ok('no such town: says so', true);
+  await js(`(() => { document.getElementById('wxQuery').value = 'Springfield'; document.getElementById('wxForm').requestSubmit(); })()`);
+  await until(`document.querySelectorAll('#wxResults button').length === 2`, 5000, 'the town list');
+  check('towns are listed with their state and country', await js(`document.querySelector('#wxResults button').textContent`), 'Springfield, Illinois, United States');
+  ok('the search went to Open-Meteo\'s town search', asked.some((u) => u.startsWith('https://geocoding-api.open-meteo.com/v1/search?name=Springfield')));
+  await click('#wxResults button');
+  ok('picking a town closes the sheet', !(await sheetOpen('wxSheet')));
+  await until(`document.getElementById('wxTemp').textContent === '48°'`, 5000, 'the forecast');
+  check('Today shows the weather', [await text('wxLabel'), await text('wxText'), await text('wxHiLo')], ['Weather · Springfield', 'Partly cloudy', 'H 55°  L 39°  ·  10% rain']);
+  check('and so does the clock face, in the small dial', await js(`document.querySelector('#dial .subText').textContent`), '48°');
+  let fUrl = asked.find((u) => u.startsWith('https://api.open-meteo.com/v1/forecast?'));
+  ok('only a rough place goes out (0.1°, about 10 km)', /^https:\/\/api\.open-meteo\.com\/v1\/forecast\?latitude=39\.8&longitude=-89\.6&/.test(fUrl), fUrl);
+  ok('in °F here (US English)', fUrl.includes('temperature_unit=fahrenheit'));
+  check('the forecast is kept on the phone', await js(`JSON.parse(localStorage.getItem('alarmme.wx')).fc.now.temp`), 48.2);
+  await click('#wxCard');
+  await click('#wxUnit [data-v="C"]');
+  await until(`document.querySelector('#wxUnit .on').dataset.v === 'C'`, 3000, 'the °C button');
+  ok('°C asks for Celsius', await (async () => { for (let i = 0; i < 30 && !asked.some((u) => u.includes('celsius')); i++) await sleep(100); return asked.some((u) => u.includes('celsius')); })());
+  await click('#wxUnit [data-v="F"]');
+  await click('#wxHere');
+  await until(`document.getElementById('wxLabel').textContent === 'Weather · My location' && document.getElementById('wxTemp').textContent === '48°'`, 8000, 'the forecast for my location');
+  fUrl = asked.filter((u) => u.startsWith('https://api.open-meteo.com/v1/forecast?')).pop();
+  ok('my location, rounded to 0.1° before it goes out', fUrl.includes('latitude=39.8&longitude=-89.7&'), fUrl);
+  ok('in °F again', fUrl.includes('temperature_unit=fahrenheit'));
 
   await tabTo('classes');
   ok('tab indicator slid to Classes', (await js(`document.getElementById('tabInk').style.transform`)) === 'translateX(200%)');
@@ -174,7 +218,13 @@ try {
   ok('wake link points at this copy', link.startsWith(`${BASE}?wake=1&d=`) || link.startsWith(`${BASE}index.html?wake=1&d=`), link.slice(0, 80));
 
   await tabTo('today');
-  ok('Today shows the next alarm', /^Next: .*\d/.test(await text('nextInfo')), await text('nextInfo'));
+  ok('Today shows the next alarm', /\d/.test(await text('nextTime')) && /^in /.test(await text('nextIn')), `${await text('nextTime')} ${await text('nextIn')}`);
+  ok('the alarm hand is out', await js(`getComputedStyle(document.querySelector('#dial .alarmHand')).display !== 'none'`));
+  ok('the sleep arc shows only when the alarm is under 12 hours away', await js(`(() => {
+    const d = document.querySelector('#dial .sleepArc').getAttribute('d'), m = /in (\\d+) h/.exec(document.getElementById('nextIn').textContent);
+    return m && Number(m[1]) >= 12 ? d === '' : d.startsWith('M');
+  })()`));
+  ok('the weather card gives the forecast at the alarm', /^At your .+ alarm\d+°/.test(await text('wxWake')), await text('wxWake'));
   ok('no Lock in button on Today', !(await js(`!!document.querySelector('#tab-today #arm, #tab-today .lockIn')`)));
   ok('Lock in for tonight is in Settings', await js(`!!document.querySelector('#tab-settings #arm')`));
   check('small schedule: the next 7 days', await js(`document.querySelectorAll('#weekStrip .stripDay').length`), 7);
@@ -184,6 +234,10 @@ try {
   await click('#weekCard');
   ok('tapping the schedule opens Week', await js(visible('tab-week')));
   await tabTo('today');
+  await click('#openSet');
+  ok('Set an alarm opens the new-alarm sheet', await sheetOpen('setSheet'));
+  check('it starts on today', await js(`document.querySelector('#newDays button.on').textContent`), 'Today');
+  check('and as a one-time alarm, not weekly', await js(`document.getElementById('addWeek').getAttribute('aria-pressed')`), 'false');
   // Set new alarm: 30 minutes from now, on "Today" (if that's after midnight, it rolls to tomorrow by itself)
   const soon = await js(`(() => { const d = new Date(Date.now() + 30 * 60e3); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); })()`);
   const soonText = await js(`new Date(2000, 0, 1, ${Number(soon.slice(0, 2))}, ${Number(soon.slice(3))}).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })`);
@@ -199,13 +253,18 @@ try {
   check('the big time follows the wheel', shownLive, soonText);
   ok('it says when it will ring', /^Rings (today|tomorrow) at |has passed today/.test(await text('setNote')), await text('setNote'));
   await click('#setAlarm');
-  ok('Set: confirmed', (await text('setNote')).startsWith('✓ Set:'), await text('setNote'));
-  ok('the next alarm is the new one-time alarm', (await text('nextInfo')).includes(soonText) && (await text('nextInfo')).includes('one time'), await text('nextInfo'));
+  ok('the sheet closes when it\'s set', !(await sheetOpen('setSheet')));
+  ok('Set: confirmed on Today', (await text('setDone')).startsWith('✓ Set:'), await text('setDone'));
+  ok('the next alarm is the new one-time alarm', (await text('nextTime')) === soonText && (await text('nextInfo')) === 'One-time alarm', `${await text('nextTime')} ${await text('nextInfo')}`);
+  check('the alarm hand points at it', await js(`Number(/rotate\\(([\\d.]+)/.exec(document.querySelector('#dial .alarmHand').getAttribute('transform'))[1])`),
+    ((Number(soon.slice(0, 2)) % 12) * 30 + Number(soon.slice(3)) / 2));
+  ok('and the sleep arc runs to it', (await js(`document.querySelector('#dial .sleepArc').getAttribute('d')`)).startsWith('M'));
   check('the 7-day strip marks it', await js(`document.querySelectorAll('#weekStrip .stripDay.once').length`), 1);
   check('a one-time alarm leaves the week alone', await weekInput(row(other)), '08:00');
   await click('#nextRemove');
-  ok('Remove takes it off again', !(await text('nextInfo')).includes('one time'), await text('nextInfo'));
+  ok('Remove takes it off again', (await text('nextInfo')) !== 'One-time alarm' && (await js(visible('setDone'))) === false, await text('nextInfo'));
   // Add to my week: a weekday chip, the toggle, Set -> that weekday's usual alarm, by hand
+  await click('#openSet');
   const chip = 3, chipDow = await js(`(new Date().getDay() + 3) % 7`);
   await click(`#newDays button:nth-child(${chip + 1})`);
   await click('#addWeek');
@@ -230,6 +289,7 @@ try {
   ok('the song loops', await js(`document.getElementById('player').loop && document.getElementById('player').src.startsWith('blob:')`));
   await until(`document.getElementById('caption').textContent.length > 0`, 4000, 'the words on screen');
   ok('the song\'s words show on screen', /Rise and shine|Out of bed|No more sleep|Wake up, wake up|♪/.test(await text('caption')), await text('caption'));
+  ok('the weather outside shows while it rings', (await js(visible('ringWx'))) && /^\d+° · /.test(await text('ringWxText')), await text('ringWxText'));
   ok('the phone\'s voice stays quiet while it rings', !(await js(`speechSynthesis.speaking || speechSynthesis.pending`)));
   await until(`document.body.dataset.level === '1'`, 25000, 'the alarm to get louder');
   const top = await js(`document.getElementById('player').currentTime`);
@@ -247,12 +307,13 @@ try {
   check('practice badge', await text('badge'), 'Practice run');
   check('siren stopped', await js(`document.getElementById('player').paused`), true);
   ok('today\'s classes on the done screen', (await text('doneClasses')).includes('Calc II'));
+  ok('and the weather for getting out the door', (await js(visible('doneWx'))) && /^\d+°$/.test(await text('doneWxTemp')), await text('doneWxTemp'));
   await click('#back');
   check('the test shows in Recent alarms', await js(`document.querySelector('#recentList .recentRow .tag').textContent`), 'Test');
 
   // ---- 3. offline
   await js(`navigator.serviceWorker.ready.then(() => true)`);
-  await until(`caches.keys().then((k) => k.includes('alarmme-shell-v4'))`, 10000, 'the offline cache');
+  await until(`caches.keys().then((k) => k.includes('alarmme-shell-v5'))`, 10000, 'the offline cache');
   await new Promise((r) => server.close(r));
   server.closeAllConnections?.();
   errors.length = 0;
@@ -261,6 +322,7 @@ try {
   await until(`document.readyState === 'complete' && document.getElementById('nextInfo') && /\\d/.test(document.getElementById('nextInfo').textContent)`, 15000, 'the app offline');
   ok('starts with the server off', true);
   ok('schedule kept offline', /\d/.test(await text('weekStrip')) && (await text('nextInfo')).includes('Calc II'), await text('nextInfo'));
+  check('the last forecast is kept offline', await text('wxTemp'), '48°');
   ok('no script errors offline', !errors.length, errors.join(' | '));
 
   // ---- 4. wake link, offline
@@ -304,6 +366,7 @@ try {
   check('all four steps: ready', await text('lockChipText'), 'Lock-screen alarm ready');
   check('ready chip turns lime', await js(`document.getElementById('lockChip').dataset.state`), 'ready');
   ok('a one-time alarm does not make the link out of date', await js(`(() => {
+    document.getElementById('openSet').click();
     document.querySelectorAll('#newDays button')[4].click();
     const e = document.getElementById('newTime'); e.value = '05:45'; e.dispatchEvent(new Event('change', { bubbles: true }));
     document.getElementById('setAlarm').click();
@@ -316,6 +379,17 @@ try {
   await js(`document.querySelectorAll('#weekRows .toggle')[${row(other)}].click()`);
   await sleep(400);
   check('switching a day off changes the Clock alarms', await text('lockChipText'), 'Alarm times changed: update Clock');
+
+  // ---- weather off, and what went out
+  await tabTo('settings');
+  check('Settings shows the weather place', await text('wxStatusText'), 'My location · °F');
+  await click('#wxSettings');
+  await click('#wxOff');
+  ok('weather off: forecast deleted from the phone', !(await js(`localStorage.getItem('alarmme.wx')`)) && (await text('wxStatusText')) === 'Off');
+  await tabTo('today');
+  ok('Today offers it again', await js(`document.getElementById('wxCard').classList.contains('empty')`));
+  ok('Open-Meteo only ever got a rough place, never a name, class or alarm', asked.length > 0 && asked.every((u) => u.startsWith('https://api.open-meteo.com/v1/forecast?latitude=') || u.startsWith('https://geocoding-api.open-meteo.com/v1/search?name='))
+    && asked.every((u) => !/Alex|Calc|Biology|Math|wake|07:|08:/i.test(u.replace(/name=(Springfield|Nowhereville)/, ''))), asked.join(' '));
 } catch (e) {
   ok('browser test ran to the end', false, e.message);
 } finally {

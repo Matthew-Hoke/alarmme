@@ -13,11 +13,21 @@ resetting. There is **no snooze**: it rings, louder and louder, until you pass a
   (name, days, start time, room). Tap **+ Add a class**; tap a class to edit it.
 - **Week**: "Wake up [1 h 30] before my first class" sets every day at once. Each day shows **AUTO**
   (from its first class), **BY HAND** (a time you typed) or **OFF**.
-- **Today**: **Set new alarm**. Tap the time to pick it; it's for today unless you pick another day
-  (a time that's already gone today means tomorrow), and just that one day unless you switch on
-  **Add to my week** (then that weekday's alarm, every week). A one-time alarm replaces that day's
-  usual one; remove it next to "Next:" or in Week. Below: the next 7 days in a small strip (tap it to
-  open Week) and your recent alarms with your first-alarm streak.
+- **Today** is a clock: a classic watch dial (minute track, hour markers, a date window, a sweeping
+  seconds hand) with an **alarm hand** that points at your next alarm and a lime arc around the edge
+  for the time left to sleep (when it's under 12 hours away). The small dial at 6 shows the weather.
+  Under it: the time, the next alarm, **Set an alarm**, the weather, the next 7 days (tap: Week) and
+  your recent alarms with your first-alarm streak.
+- **Set an alarm**: tap the time to pick it; it's for today unless you pick another day (a time
+  that's already gone today means tomorrow), and just that one day unless you switch on **Add to my
+  week** (then that weekday's alarm, every week). A one-time alarm replaces that day's usual one;
+  remove it on the next-alarm card or in Week.
+- **Weather** (off until you pick a place): tap the weather card, then **Use my location** or search
+  for your town. Today shows it now and **at your alarm time** ("Take an umbrella"), the alarm and done
+  screens show it, and the good-morning voice says it. It comes from
+  [Open-Meteo](https://open-meteo.com) (free, no account): alarmMe sends only the place rounded to
+  about 10 km, never your name or schedule. The last forecast is kept on the phone, so it still shows
+  with no internet. °F or °C in the same place.
 - **The alarm**: a short original song with an AI voice singing over it ("Rise and shine, wake up
   now…"), louder and more chaotic each time round, with the words on screen. The singing is part of
   the sound itself; the phone's own voice only says good night and good morning, never over the
@@ -62,10 +72,13 @@ lock screen doesn't show a music player.
 | `semester.js` | The semester schedule: classes → wake times, breaks, next alarm, Clock list, streak |
 | `link.js` | The wake link that carries your setup to Safari |
 | `why.js`, `hop.js` | Type check and camera check |
+| `clock.js` | The clock face: hands, the alarm hand, the sleep arc |
+| `weather.js` | The forecast from Open-Meteo: places, reading it, the weather at alarm time, advice |
 | `song.js`, `sounds.js`, `vocals.js` | The alarm song: its notes and words, the music and the AI singer (a vocoder) |
 | `tools/make-vocals.mjs` | Makes `vocals.js`: says each sung word with Windows' built-in voice and keeps only its sound fingerprint |
 | `sw.js` | Offline copy of every app file |
 
 No build step and no dependencies. Tests: `for t in test/*.mjs; do node $t; done` (logic) and
 `node test/e2e/flow.mjs` (the whole app in headless Microsoft Edge, including the lock-screen setup,
-offline use and the wake link). `node test/e2e/shots.mjs` saves iPhone-size screenshots.
+offline use, the wake link and the weather, with Open-Meteo answered locally so the tests never go
+online). `node test/e2e/shots.mjs` saves iPhone-size screenshots.

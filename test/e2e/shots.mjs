@@ -6,6 +6,7 @@ import { existsSync, readFileSync, rmSync, mkdirSync, writeFileSync } from 'node
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { serve } from './serve.mjs';
+import { fakeWeather, NO_WEATHER_NET } from './fakewx.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PROFILE = join(HERE, '.edge-profile'), OUT = join(HERE, '.shots');
@@ -16,16 +17,17 @@ const server = await serve(0);
 const BASE = `http://127.0.0.1:${server.address().port}/`;
 rmSync(PROFILE, { recursive: true, force: true }); mkdirSync(PROFILE, { recursive: true }); mkdirSync(OUT, { recursive: true });
 const edge = spawn(EDGE, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${PROFILE}`, '--no-first-run', '--mute-audio',
-  '--autoplay-policy=no-user-gesture-required', '--hide-scrollbars', BASE], { stdio: 'ignore' });
+  '--autoplay-policy=no-user-gesture-required', '--hide-scrollbars', NO_WEATHER_NET, BASE], { stdio: 'ignore' });
 let port = 0;
 for (let i = 0; i < 100 && !port; i++) { await sleep(100); try { port = Number(readFileSync(join(PROFILE, 'DevToolsActivePort'), 'utf8').split('\n')[0]); } catch {} }
 let target;
 for (let i = 0; i < 50 && !target; i++) { await sleep(100); try { target = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((t) => t.type === 'page'); } catch {} }
 const ws = new WebSocket(target.webSocketDebuggerUrl);
 await new Promise((r) => { ws.onopen = r; });
-let id = 0; const waiting = new Map();
-ws.onmessage = (m) => { const msg = JSON.parse(m.data); if (msg.id && waiting.has(msg.id)) { waiting.get(msg.id)(msg.result); waiting.delete(msg.id); } };
+let id = 0; const waiting = new Map(), listeners = [];
+ws.onmessage = (m) => { const msg = JSON.parse(m.data); if (msg.id && waiting.has(msg.id)) { waiting.get(msg.id)(msg.result); waiting.delete(msg.id); } else for (const l of listeners) l(msg); };
 const send = (method, params = {}) => new Promise((r) => { const i = ++id; waiting.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
+await fakeWeather({ send, on: (fn) => listeners.push(fn) }); // Open-Meteo answered locally: nothing goes online
 const js = async (expression) => (await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })).result?.value;
 const shot = async (name) => { await sleep(350); const r = await send('Page.captureScreenshot', { format: 'png' }); writeFileSync(join(OUT, `${name}.png`), Buffer.from(r.data, 'base64')); console.log(`saved ${name}.png`); };
 
@@ -34,7 +36,7 @@ await sleep(800);
 // A sample spring semester that's under way.
 await js(`(() => {
   const k = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
-  localStorage.setItem('alarmme.v1', JSON.stringify({ name: 'Alex', editedAt: Date.now(), sem: { start: k(-17), end: k(95), ready: 90,
+  localStorage.setItem('alarmme.v1', JSON.stringify({ name: 'Alex', editedAt: Date.now(), wx: { name: 'Springfield', lat: 39.8, lon: -89.6 }, wxUnit: 'F', sem: { start: k(-17), end: k(95), ready: 90,
     breaks: [{ from: k(40), to: k(44) }],
     classes: [
       { name: 'Calc II', days: [1, 3, 5], time: '09:00', place: 'Math 204' },
@@ -55,6 +57,11 @@ await js(`(() => {
 await send('Page.reload'); await sleep(1500);
 const tab = async (t) => { await js(`document.querySelector('#tabbar [data-tab="${t}"]').click()`); };
 await shot('1-today');
+await js(`window.scrollTo(0, 800)`); await shot('1c-today-scrolled'); await js(`window.scrollTo(0, 0)`);
+await js(`document.getElementById('openSet').click()`); await sleep(700); await shot('1d-set-sheet');
+await js(`document.querySelector('#setSheet .sheetClose').click()`); await sleep(600);
+await js(`document.getElementById('wxCard').click()`); await sleep(700); await shot('1e-weather-sheet');
+await js(`document.querySelector('#wxSheet .sheetClose').click()`); await sleep(600);
 await tab('week'); await shot('2-week');
 await tab('classes'); await shot('3-classes');
 await js(`document.getElementById('addClass').click()`); await sleep(700); await shot('3b-class-sheet');
@@ -69,7 +76,7 @@ await sleep(10500); await shot('6-ringing');
 await js(`document.getElementById('imup').click()`); await sleep(600);
 await js(`(() => { const e = document.getElementById('typeInput'); e.value = 'i am up for'; e.dispatchEvent(new Event('input', { bubbles: true })); })()`);
 await sleep(200); await shot('7-type-check');
-await js(`(() => { const e = document.getElementById('typeInput'); e.value = 'i am up for calc ii'; e.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+await js(`(() => { const e = document.getElementById('typeInput'); e.value = document.getElementById('typeTarget').dataset.target; e.dispatchEvent(new Event('input', { bubbles: true })); })()`);
 await sleep(1300); await shot('8-done');
 
 try { await send('Browser.close'); } catch {}

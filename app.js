@@ -1,8 +1,12 @@
 // app.js: alarmMe. A clean alarm for a semester of classes: set it up once, get up on the first alarm.
 // Screens: tabs (Today, Week, Classes, Settings) -> armed -> ringing -> check (type or camera) -> done.
 // Logic lives in tested modules: semester.js (schedule), link.js (wake link), why.js (typing check),
-// hop.js (camera check), sounds.js (the alarm tune). This file is the screens and the alarm itself.
+// hop.js (camera check), sounds.js (the alarm song), weather.js (the forecast), clock.js (the dial).
+// This file is the screens and the alarm itself.
 import { renderLevel, renderSilence, wavBlob, lineAt, LOOP, LINES, SR } from './sounds.js';
+import { makeDial } from './clock.js';
+import { cleanPlace, cleanUnit, cleanQuery, forecastUrl, geocodeUrl, parseGeocode, parseForecast, describe, ICONS, outlook,
+  hourAt, weatherAt, dayOf, isDayAt, deg, spoken, MAX_AGE, TOO_OLD } from './weather.js';
 import { standingCheck, HopCounter, MotionHopCounter, levelAt } from './hop.js';
 import { whyProgress } from './why.js';
 import { DAY_SHORT, DAY_LONG, WEEK_ORDER, dayKeyOf, dateOf, addDays, atTime, cleanSemester, cleanClass, classesOn,
@@ -26,13 +30,15 @@ const $ = (id) => document.getElementById(id);
 const KEY = 'alarmme.v1', LOG_KEY = 'alarmme.log';
 const safeJSON = (s) => { try { return JSON.parse(s); } catch { return null; } };
 const state = Object.assign(
-  { name: '', stopWith: 'type', ramp: 40, sirenMax: 4, facing: 'user', editedAt: 0, once: [], voice: '', lastSet: '',
+  { name: '', stopWith: 'type', ramp: 40, sirenMax: 4, facing: 'user', editedAt: 0, once: [], voice: '', lastSet: '', wx: null, wxUnit: '',
     alarmAt: null, armKey: null, ringingSince: null, ringKey: null, scheduledAt: null,
     fromWake: false, practice: false, lastDoneAt: null,
     clockSig: '', linkAt: 0, shortcutDone: false, verifiedAt: 0 }, // lock-screen setup progress
   safeJSON(localStorage.getItem(KEY)) || {});
 state.sem = cleanSemester(state.sem);
 state.once = cleanOneOffs(state.once); // one-time alarms (an old single one-day change becomes a list of one)
+state.wx = cleanPlace(state.wx);        // where the weather is for (null: weather off)
+state.wxUnit = cleanUnit(state.wxUnit, navigator.language);
 function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch {} }
 // Any change to the schedule or settings: stamp it (so the wake link knows which copy is newer).
 function stamp() { state.editedAt = Date.now(); save(); updateLink(); }
@@ -223,8 +229,8 @@ const ringFirst = () => (state.ringKey ? classesOn(state.sem, dateOf(state.ringK
 const elapsed = () => (state.ringingSince ? Date.now() - state.ringingSince : 0);
 // What the phone says once you're up.
 function morningLine() {
-  const n = spokenName(), c = ringFirst();
-  return `Good morning${n ? `, ${n}` : ''}. It's ${fmtTime(Date.now())}.${c ? ` ${c.name} is at ${fmtHM(c.time)}.` : ''}`;
+  const n = spokenName(), c = ringFirst(), w = spoken(weather.usable(), Date.now(), todayKey());
+  return `Good morning${n ? `, ${n}` : ''}. It's ${fmtTime(Date.now())}.${w ? ` ${w}` : ''}${c ? ` ${c.name} is at ${fmtHM(c.time)}.` : ''}`;
 }
 
 // ---------------------------------------------------------------- keep the screen on
@@ -286,6 +292,10 @@ function updateArmed() {
   const c = state.armKey && !state.practice ? classesOn(state.sem, dateOf(state.armKey).getDay())[0] : null;
   $('armedClass').textContent = c ? `${c.name} at ${fmtHM(c.time)}` : '';
   $('armedClass').classList.toggle('hidden', !c);
+  nightDial.set({ now: new Date(), alarmAt: state.alarmAt, sub: dialSub() });
+  const fc = weather.usable(), h = !state.practice && fc ? hourAt(fc, state.alarmAt) : null;
+  $('armedWx').textContent = h ? `${fmtTime(state.alarmAt)}: ${deg(h.temp)}${describe(h.code).text ? ` · ${describe(h.code).text}` : ''}` : '';
+  $('armedWx').classList.toggle('hidden', !h);
   const warn = $('armedWarn');
   warn.textContent = wakeOk === false ? 'The screen may auto-lock and stop the alarm. Tap here, or set Settings › Display & Brightness › Auto-Lock › Never.' : '';
   warn.classList.toggle('hidden', wakeOk !== false);
@@ -303,6 +313,14 @@ function startRinging() {
   $('ringClassText').textContent = c ? `${c.name} · ${fmtHM(c.time)}` : '';
   if (c && c.place) { const p = document.createElement('span'); p.className = 'ringPlace'; p.textContent = c.place; $('ringClassText').append(p); }
   $('ringClass').classList.toggle('hidden', !c);
+  const fc = weather.usable(), now = Date.now(), h = weatherAt(fc, now);
+  if (h) {
+    const d = describe(h.code, isDayAt(fc, now, todayKey()));
+    $('ringWxIcon').setAttribute('d', ICONS[d.icon]);
+    $('ringWxText').textContent = `${deg(h.temp)}${d.text ? ` · ${d.text}` : ''}`;
+  }
+  $('ringWx').classList.toggle('hidden', !h);
+  weather.refresh();
   $('caption').textContent = '';
   $('imup').textContent = state.stopWith === 'hops' ? 'I\'m up. Start the camera' : 'I\'m up';
   $('ringHelp').textContent = state.stopWith === 'hops'
@@ -510,6 +528,7 @@ function finishAlarm({ emergency = false, motion = false } = {}) {
   replay($('doneCheck'), 'draw');
   $('doneLabel').textContent = `${dayWord(key)}'s classes`;
   renderClassList($('doneClasses'), key, 'No classes.');
+  renderDoneWx(emergency ? null : key);
   $('ringAnyway').classList.add('hidden');
   show('done');
 }
@@ -524,8 +543,23 @@ function showQuiet(title, info, { up = false } = {}) {
   $('streak').classList.toggle('hidden', !$('streak').textContent);
   $('doneLabel').textContent = 'Today\'s classes';
   renderClassList($('doneClasses'), todayKey(), 'No classes today.');
+  renderDoneWx(todayKey());
   $('ringAnyway').classList.remove('hidden');
   show('done');
+}
+// The weather card on the done screen: now, today's high and low, and what to bring.
+function renderDoneWx(key) {
+  const fc = key ? weather.usable() : null, now = Date.now();
+  const h = weatherAt(fc, now);
+  $('doneWx').classList.toggle('hidden', !h);
+  if (!h) return;
+  const d = describe(h.code, isDayAt(fc, now, key)), day = dayOf(fc, key), o = outlook(fc, now, key);
+  $('doneWxIcon').setAttribute('d', ICONS[d.icon]);
+  $('doneWxTemp').textContent = deg(h.temp);
+  $('doneWxText').textContent = d.text || 'Now';
+  $('doneWxHiLo').textContent = day ? `H ${deg(day.hi)}  L ${deg(day.lo)}${day.pop !== null ? `  ·  ${day.pop}% rain` : ''}` : '';
+  $('doneWxTip').textContent = (o && o.advice) || '';
+  $('doneWxTip').classList.toggle('hidden', !(o && o.advice));
 }
 const QUIET = {
   break: ['Break day.', 'No classes, so alarmMe is staying quiet.'],
@@ -539,6 +573,7 @@ let tab = 'today';
 const TABS = ['today', 'week', 'classes', 'settings'];
 function showTab(name) {
   const changed = tab !== name;
+  if (changed) setDoneText = '';
   tab = name;
   for (const t of TABS) $(`tab-${t}`).classList.toggle('hidden', t !== name);
   for (const b of $('tabbar').querySelectorAll('button')) b.classList.toggle('on', b.dataset.tab === name);
@@ -579,7 +614,7 @@ const haptic = (() => {
     } catch {}
   };
 })();
-const PRESSABLE = '.big, .ghost, .ringBtn, .copy, .chipBtn, .seg button, .dayPick button, .dayChips button, .classRow, .tabbar button, .chipDel, .statusChip, .weekCard, .sheetClose, .toggle';
+const PRESSABLE = '.big, .ghost, .ringBtn, .copy, .chipBtn, .seg button, .dayPick button, .dayChips button, .classRow, .tabbar button, .chipDel, .statusChip, .weekCard, .wxCard, .wxResults button, .sheetClose, .toggle';
 document.addEventListener('pointerdown', (e) => {
   const b = e.target.closest(PRESSABLE);
   if (!b || b.disabled) return;
@@ -629,11 +664,37 @@ function onCommit(input, saveValue) {
 }
 const setIfIdle = (input, v) => { if (document.activeElement !== input) input.value = v; }; // never under your finger
 
-// TODAY: "Set new alarm" (for today unless you pick another day; just that day unless you add it to
-// your week), the next alarm, the next 7 days at a glance (tap: Week), recent alarms.
+// TODAY: the clock (a watch dial: hands, an alarm hand at the next alarm, a lime arc for the time
+// left to sleep, the weather in the small dial at 6), the next alarm, Set an alarm (a sheet: today
+// unless you pick another day; just that day unless you add it to your week), the weather, the next
+// 7 days (tap: Week) and recent alarms.
 // A one-time alarm replaces that date's usual alarm. It isn't part of the wake link, so it doesn't
 // make the link out of date.
-const draft = { offset: 0, week: false, done: '' }; // offset: 0 = today … 6; done = the "Set ✓" note
+const dial = makeDial($('dial'), { id: 'dayDial' });
+const nightDial = makeDial($('nightDial'), { id: 'nightDial', seconds: false });
+const stillMotion = matchMedia('(prefers-reduced-motion: reduce)');
+let clockAlarmAt = null, clockSub = null, clockRaf = 0;
+const dialSub = () => clockSub || { label: DAY_SHORT[new Date().getDay()].toUpperCase() };
+function drawClock() { dial.set({ now: new Date(), alarmAt: clockAlarmAt, sub: dialSub() }); }
+// The seconds hand sweeps (every frame) while Today is on screen; with Reduce Motion it ticks once a second.
+function clockFrame() {
+  clockRaf = 0;
+  if (document.hidden || current !== 'setup' || tab !== 'today' || openSheetId || stillMotion.matches) return;
+  drawClock();
+  clockRaf = requestAnimationFrame(clockFrame);
+}
+function startClock() { drawClock(); if (!clockRaf && !stillMotion.matches) clockRaf = requestAnimationFrame(clockFrame); }
+const splitClock = (s) => { const m = /^([\d:.]+)\s*(.*)$/.exec(s); return m ? [m[1], m[2]] : [s, '']; };
+function renderReadout() {
+  const now = new Date(), [hm, ap] = splitClock(fmtTime(now.getTime()));
+  if ($('nowTime').textContent === hm && $('nowDate').textContent) return;
+  $('nowTime').textContent = hm; $('nowAp').textContent = ap;
+  $('nowDate').textContent = `${now.toLocaleDateString([], { weekday: 'long' })} · ${now.toLocaleDateString([], { month: 'short', day: 'numeric' })}`;
+  $('dial').setAttribute('aria-label', `Clock: ${fmtTime(now.getTime())}${clockAlarmAt ? `. The alarm hand points at ${fmtTime(clockAlarmAt)}` : ''}`);
+}
+
+const draft = { offset: 0, week: false }; // offset: 0 = today … 6
+let setDoneText = '';                      // "✓ Set: …" on Today after setting an alarm
 function draftDay() { // the date the new alarm is for: a time already gone today means tomorrow
   const time = $('newTime').value || '07:00', picked = addDays(todayKey(), draft.offset);
   const passed = draft.offset === 0 && atTime(picked, time) <= Date.now();
@@ -648,7 +709,7 @@ function renderSetCard() {
     for (let i = 0; i < 7; i++) {
       const b = el('button');
       b.type = 'button';
-      b.addEventListener('click', () => { draft.offset = i; draft.done = ''; renderSetCard(); });
+      b.addEventListener('click', () => { draft.offset = i; renderSetCard(); });
       box.append(b);
     }
   }
@@ -661,15 +722,20 @@ function renderSetCard() {
   $('addWeek').setAttribute('aria-pressed', String(draft.week));
   $('addWeekText').textContent = `Add to my week · every ${DAY_LONG[dow]}`;
   $('setAlarm').textContent = d.passed ? 'Set for tomorrow' : 'Set alarm';
-  if (draft.done) { $('setNote').textContent = draft.done; return; }
   const usual = draft.week ? wakeFor(state.sem, dow) : alarmOn(state.sem, state.once, d.key);
   const instead = usual.time && usual.time !== d.time ? ` Instead of ${draft.week ? 'the' : 'that day\'s'} ${fmtHM(usual.time)}.` : '';
   $('setNote').textContent = (d.passed ? `${shown} has passed today, so it rings tomorrow.` : `Rings ${onDay(d.key)} at ${shown}, in ${fmtIn(atTime(d.key, d.time) - Date.now())}.`)
     + (draft.week ? ` Then every ${DAY_LONG[dow]}.` : '') + instead;
 }
-$('newTime').addEventListener('input', () => { draft.done = ''; renderSetCard(); }); // only redraws the text beside it,
-$('newTime').addEventListener('change', () => { draft.done = ''; renderSetCard(); }); // never the field you're setting
-$('addWeek').addEventListener('click', () => { draft.week = !draft.week; draft.done = ''; renderSetCard(); });
+$('openSet').addEventListener('click', () => {
+  draft.offset = 0; draft.week = false;
+  $('newTime').value = state.lastSet || '07:00';
+  renderSetCard();
+  openSheet('setSheet');
+});
+$('newTime').addEventListener('input', renderSetCard);  // only redraws the text beside it,
+$('newTime').addEventListener('change', renderSetCard); // never the field you're setting
+$('addWeek').addEventListener('click', () => { draft.week = !draft.week; renderSetCard(); });
 $('setAlarm').addEventListener('click', () => {
   const d = draftDay(), dow = dateOf(d.key).getDay();
   state.lastSet = d.time;
@@ -685,30 +751,183 @@ $('setAlarm').addEventListener('click', () => {
     const inClock = lockState().clockMade && clockAlarms(state.sem).some((a) => a.time === d.time && a.days.includes(dow));
     hint = inClock ? '' : ` With the phone locked it rings through a Clock alarm: make a one-time Clock alarm for ${fmtHM(d.time)}, or use Lock in for tonight (Settings).`;
   }
-  draft.done = `✓ Set: ${onDay(d.key)} at ${fmtHM(d.time)}${draft.week ? `, then every ${DAY_LONG[dow]}` : ''}.${hint}`;
+  setDoneText = `✓ Set: ${onDay(d.key)} at ${fmtHM(d.time)}${draft.week ? `, then every ${DAY_LONG[dow]}` : ''}.${hint}`;
   draft.week = false;
-  const btn = $('setAlarm');
-  btn.textContent = 'Set ✓'; btn.classList.add('flash');
-  setTimeout(() => btn.classList.remove('flash'), 1200);
-  renderTab();
+  closeSheet();
+  replay($('nextCard'), 'flash');
 });
 
 function renderToday() {
   state.once = cleanOneOffs(state.once);
-  if (!$('newTime').dataset.ready) { $('newTime').value = state.lastSet || '07:00'; $('newTime').dataset.ready = '1'; }
-  renderSetCard();
   const next = nextAlarm(state.sem, state.once);
-  const why = !next ? '' : next.once ? 'one time' : next.first && next.source === 'class' ? `${next.first.name} at ${fmtHM(next.first.time)}` : next.source === 'manual' ? 'set by hand' : '';
+  clockAlarmAt = next ? next.at : null;
   const prog = semesterProgress(state.sem);
-  $('nextInfo').textContent = next ? `Next: ${dayWord(next.key)} ${fmtTime(next.at)} · in ${fmtIn(next.at - Date.now())}${why ? ` · ${why}` : ''}`
-    : prog.state === 'after' && !state.sem.classes.length ? 'No alarms set.' : prog.state === 'after' ? 'The semester is over. Set an alarm above.' : 'No alarms yet. Set one above, or add your classes.';
+  $('nextCard').classList.toggle('none', !next);
+  if (next) {
+    const why = next.once ? 'One-time alarm' : next.first && next.source === 'class' ? `${next.first.name} at ${fmtHM(next.first.time)}${next.first.place ? ` · ${next.first.place}` : ''}` : next.source === 'manual' ? 'Set by hand' : '';
+    $('nextTime').textContent = fmtTime(next.at);
+    $('nextDay').textContent = dayWord(next.key);
+    $('nextIn').textContent = `in ${fmtIn(next.at - Date.now())}`;
+    $('nextInfo').textContent = why;
+  } else {
+    $('nextTime').textContent = 'No alarm';
+    $('nextDay').textContent = ''; $('nextIn').textContent = '';
+    $('nextInfo').textContent = prog.state === 'after' && state.sem.classes.length ? 'The semester is over. Set an alarm below.' : 'Set one below, or add your classes.';
+  }
   $('nextRemove').classList.toggle('hidden', !(next && next.once));
   $('nextRemove').dataset.day = next && next.once ? next.key : '';
+  $('setDone').textContent = setDoneText;
+  $('setDone').classList.toggle('hidden', !setDoneText);
   $('weekCardNote').textContent = prog.state === 'during' ? `Week ${prog.week} of ${prog.weeks}` : prog.state === 'before' ? `Starts ${fmtDate(state.sem.start)}` : 'Semester over';
+  renderReadout();
+  renderWeather();
+  startClock();
   renderStrip(next);
   renderRecent();
 }
-$('nextRemove').addEventListener('click', () => { state.once = dropOneOff(state.once, $('nextRemove').dataset.day); draft.done = ''; save(); renderTab(); });
+$('nextRemove').addEventListener('click', () => { state.once = dropOneOff(state.once, $('nextRemove').dataset.day); setDoneText = ''; save(); renderTab(); });
+
+// ---------------------------------------------------------------- weather
+// Open-Meteo, only once you pick a place (your location, or a town you search). The forecast is
+// kept on the phone (alarmme.wx), fetched again after 30 minutes, and never holds up the alarm:
+// with no internet alarmMe shows the last one it got (for up to 36 hours) or none.
+const WX_KEY = 'alarmme.wx';
+async function getJSON(url) {
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 9000);
+  try {
+    const r = await fetch(url, { signal: ctl.signal, cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return await r.json();
+  } finally { clearTimeout(t); }
+}
+const samePlace = (a, b) => !!a && !!b && a.lat === b.lat && a.lon === b.lon;
+const weather = {
+  fc: null, busy: false, again: false, tried: 0, failed: false,
+  load() {
+    const c = safeJSON(localStorage.getItem(WX_KEY));
+    this.fc = c && c.fc && samePlace(c, state.wx) && c.fc.unit === state.wxUnit && Array.isArray(c.fc.hours) && Array.isArray(c.fc.days) && c.fc.now ? c.fc : null;
+  },
+  usable() { return state.wx && this.fc && Date.now() - this.fc.at < TOO_OLD ? this.fc : null; },
+  async refresh(force = false) {
+    if (!state.wx) return;
+    if (this.busy) { if (force) this.again = true; return; } // a new place or unit: fetch again when this one is back
+    const now = Date.now();
+    if (!force && ((this.fc && now - this.fc.at < MAX_AGE) || now - this.tried < 2 * 60e3)) return;
+    this.busy = true; this.tried = now;
+    const place = state.wx, unit = state.wxUnit;
+    if (!this.fc) renderWeather();
+    try {
+      const fc = parseForecast(await getJSON(forecastUrl(place, unit)), unit);
+      if (!fc) throw new Error('unreadable forecast');
+      if (samePlace(place, state.wx) && unit === state.wxUnit) { // not changed while it loaded
+        this.fc = fc; this.failed = false;
+        try { localStorage.setItem(WX_KEY, JSON.stringify({ lat: place.lat, lon: place.lon, fc })); } catch {}
+      }
+    } catch { this.failed = true; }
+    this.busy = false;
+    const again = this.again;
+    this.again = false;
+    renderWeather(true);
+    if (again) this.refresh(true);
+  },
+};
+const fmtAgo = (ms) => (ms < 3600e3 ? `${Math.max(1, Math.round(ms / 60e3))} min` : ms < 86400e3 ? `${Math.round(ms / 3600e3)} h` : `${Math.round(ms / 86400e3)} d`);
+function renderWeather(arrived = false) {
+  const fc = weather.usable(), now = Date.now(), card = $('wxCard');
+  clockSub = fc ? { icon: ICONS[describe(fc.now.code, fc.now.day).icon], text: deg(fc.now.temp) } : null;
+  card.classList.toggle('empty', !state.wx);
+  card.classList.toggle('stale', !!fc && now - fc.at > 3 * 3600e3);
+  const wake = $('wxWake');
+  wake.textContent = '';
+  if (!state.wx) {
+    $('wxLabel').textContent = 'Weather'; $('wxAge').textContent = '';
+    $('wxIconPath').setAttribute('d', ICONS.partly);
+    $('wxTemp').textContent = '';
+    $('wxText').textContent = 'Add your local weather';
+    $('wxHiLo').textContent = 'The forecast for when your alarm rings';
+  } else if (!fc) {
+    $('wxLabel').textContent = `Weather · ${state.wx.name}`; $('wxAge').textContent = '';
+    $('wxIconPath').setAttribute('d', ICONS.cloud);
+    $('wxTemp').textContent = '--°';
+    $('wxText').textContent = weather.failed && !weather.busy ? 'No forecast right now' : 'Getting the forecast…';
+    $('wxHiLo').textContent = weather.failed && !weather.busy ? 'Tap to try again, or change the place' : '';
+  } else {
+    const d = describe(fc.now.code, fc.now.day), day = dayOf(fc, todayKey());
+    $('wxLabel').textContent = `Weather · ${state.wx.name}`;
+    $('wxAge').textContent = now - fc.at > 90 * 60e3 ? `${fmtAgo(now - fc.at)} ago` : '';
+    $('wxIconPath').setAttribute('d', ICONS[d.icon]);
+    $('wxTemp').textContent = deg(fc.now.temp);
+    $('wxText').textContent = d.text || 'Now';
+    $('wxHiLo').textContent = day ? `H ${deg(day.hi)}  L ${deg(day.lo)}${day.pop !== null ? `  ·  ${day.pop}% rain` : ''}` : '';
+    const next = nextAlarm(state.sem, state.once), o = next ? outlook(fc, next.at, next.key) : null;
+    const wet = o && ['rain', 'ice', 'snow', 'storm'].includes(describe(o.code).kind); // "light rain" already says it
+    if (o) wake.append(el('b', '', `At your ${fmtTime(next.at)} alarm`), `${deg(o.temp)}${o.text ? `, ${o.text.toLowerCase()}` : ''}${!wet && o.pop >= 30 ? `, ${o.pop}% chance of rain` : ''}.${o.advice ? ` ${o.advice}` : ''}`);
+  }
+  if (arrived && fc) replay(card, 'arrive');
+  $('wxStatus').dataset.state = state.wx ? 'on' : 'off';
+  $('wxStatusText').textContent = state.wx ? `${state.wx.name} · °${state.wxUnit}` : 'Off';
+  $('wxSettings').textContent = state.wx ? 'Change place or units' : 'Choose a place';
+  if (openSheetId === 'wxSheet') renderWxSheet();
+  if (current === 'armed') updateArmed();
+  if (current === 'setup' && tab === 'today') drawClock();
+}
+function renderWxSheet() {
+  $('wxShowing').classList.toggle('hidden', !state.wx);
+  $('wxPlaceName').textContent = state.wx ? state.wx.name : '';
+  $('wxOff').classList.toggle('hidden', !state.wx);
+  for (const b of $('wxUnit').querySelectorAll('button')) b.classList.toggle('on', b.dataset.v === state.wxUnit);
+}
+function openWxSheet() {
+  $('wxResults').textContent = ''; $('wxNote').textContent = '';
+  renderWxSheet();
+  openSheet('wxSheet');
+}
+function setPlace(p) {
+  state.wx = cleanPlace(p);
+  weather.fc = null; weather.failed = false;
+  save();
+  weather.refresh(true);
+  closeSheet();
+}
+$('wxCard').addEventListener('click', () => { if (state.wx && weather.failed) weather.refresh(true); openWxSheet(); });
+$('wxSettings').addEventListener('click', openWxSheet);
+$('wxHere').addEventListener('click', () => {
+  const note = $('wxNote');
+  if (!navigator.geolocation) { note.textContent = 'This browser can\'t share your location. Search for your town instead.'; return; }
+  note.textContent = 'Finding where you are…';
+  navigator.geolocation.getCurrentPosition(
+    (pos) => setPlace({ name: 'My location', lat: pos.coords.latitude, lon: pos.coords.longitude }),
+    (err) => { note.textContent = err && err.code === 1 ? 'Location is off for this site. Search for your town instead.' : 'Couldn\'t find your location. Search for your town instead.'; },
+    { enableHighAccuracy: false, timeout: 15000, maximumAge: 30 * 60e3 });
+});
+$('wxForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const q = cleanQuery($('wxQuery').value), list = $('wxResults'), note = $('wxNote');
+  list.textContent = '';
+  if (q.length < 2) { note.textContent = 'Type the name of your town or city.'; return; }
+  $('wxQuery').blur();
+  note.textContent = 'Searching…';
+  let found;
+  try { found = parseGeocode(await getJSON(geocodeUrl(q))); } catch { note.textContent = 'Couldn\'t search just now. Check the internet connection and try again.'; return; }
+  note.textContent = found.length ? '' : `No town called "${q}". Try another spelling, or a bigger town nearby.`;
+  for (const r of found) {
+    const b = el('button', '', r.label);
+    b.type = 'button';
+    b.addEventListener('click', () => setPlace(r));
+    list.append(b);
+  }
+});
+$('wxUnit').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b || b.dataset.v === state.wxUnit) return;
+  state.wxUnit = b.dataset.v; weather.fc = null; save();
+  renderWxSheet(); weather.refresh(true);
+});
+$('wxOff').addEventListener('click', () => {
+  state.wx = null; weather.fc = null; weather.failed = false;
+  try { localStorage.removeItem(WX_KEY); } catch {}
+  save(); closeSheet(); renderWeather();
+});
 // "7:30 AM" -> ["7:30", "AM"]; a 24-hour clock has no second part.
 const splitTime = (hhmm) => { const s = fmtHM(hhmm), m = /^([\d:.]+)\s*(.*)$/.exec(s); return m ? [m[1], m[2]] : [s, '']; };
 function renderStrip(next) {
@@ -997,10 +1216,12 @@ $('copyLink').addEventListener('click', () => {
 });
 
 function wipeAll() {
-  for (const k of [KEY, LOG_KEY]) localStorage.removeItem(k);
-  Object.assign(state, { name: '', stopWith: 'type', ramp: 40, sirenMax: 4, once: [], voice: '', lastSet: '', sem: cleanSemester(null), editedAt: Date.now(),
+  for (const k of [KEY, LOG_KEY, WX_KEY]) localStorage.removeItem(k);
+  weather.fc = null;
+  Object.assign(state, { name: '', stopWith: 'type', ramp: 40, sirenMax: 4, once: [], voice: '', lastSet: '', wx: null, wxUnit: cleanUnit('', navigator.language),
+    sem: cleanSemester(null), editedAt: Date.now(),
     clockSig: '', linkAt: 0, shortcutDone: false, verifiedAt: 0 });
-  save(); renderTab();
+  save(); renderTab(); renderWeather();
   $('wipeNote').textContent = 'Deleted. alarmMe is back to a blank semester.';
 }
 
@@ -1034,12 +1255,13 @@ $('gate').addEventListener('click', () => {
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return;
   if (state.alarmAt || state.ringingSince) keepAwake().then(updateArmed);
-  audio.ensure(); tick();
+  audio.ensure(); tick(); weather.refresh();
 });
 
 function tick() {
   const now = Date.now();
-  $('now').textContent = fmtTime(now);
+  if (current === 'setup' && tab === 'today') { renderReadout(); startClock(); }
+  if (new Date(now).getSeconds() === 30) weather.refresh(); // once a minute; it only fetches every 30 min
   if (current === 'ringing') $('ringNow').textContent = fmtTime(now);
   if (current === 'setup' && tab === 'today' && !openSheetId && new Date(now).getSeconds() === 0) renderToday();
   if (state.alarmAt) { if (now >= state.alarmAt) ring({ key: state.armKey || todayKey(), scheduledAt: state.practice ? null : state.alarmAt }); else if (current === 'armed') updateArmed(); }
@@ -1056,7 +1278,9 @@ function boot() {
   // the latest schedule (an old link still opens the app, but with old classes).
   if (wake) { state.verifiedAt = Date.now(); if (carried) state.linkAt = Math.max(state.linkAt || 0, carried.editedAt); }
   if (location.search) { save(); history.replaceState(null, '', location.pathname); }
+  weather.load();
   showTab('today');
+  weather.refresh();
   poseStatus();
   const now = Date.now();
   if (wake) {
