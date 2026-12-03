@@ -198,14 +198,14 @@ export const pool = (r) => {
   return list.length ? list : QUOTES.filter((q) => c.groups.includes(q.group)); // a theme with nothing from those groups: any theme
 };
 
-// A fixed shuffle (by id) so the days walk through every reading before any repeats, mixing themes.
-const hash = (s) => { let h = 2166136261; for (const ch of s) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
-const dayNumber = (key) => { const [y, m, d] = key.split('-').map(Number); return Math.round(Date.UTC(y, m - 1, d) / 86400e3); };
-// The reading for a date ('2026-12-02'); skip = how many times "Another" was tapped that day.
-export function readingFor(key, r, skip = 0) {
-  const list = pool(r).sort((a, b) => hash(a.id) - hash(b.id) || (a.id < b.id ? -1 : 1));
-  const n = list.length;
-  return list[(((dayNumber(key) + skip) % n) + n) % n];
+// A random reading from the ones you picked, leaving out the ids in seen (the ones you've already
+// had), so every reading comes up once before any repeats. When they've all been seen it starts
+// again, but never with the one you had last. rand is Math.random (tests pass their own).
+export function pickReading(r, seen = [], rand = Math.random) {
+  const list = pool(r), had = new Set(seen);
+  let fresh = list.filter((q) => !had.has(q.id));
+  if (!fresh.length) fresh = list.length > 1 ? list.filter((q) => q.id !== seen[seen.length - 1]) : list;
+  return fresh[Math.min(fresh.length - 1, Math.floor(rand() * fresh.length))];
 }
 
 // What the voice says when the alarm turns off, before "Good morning": the quote, then who said it

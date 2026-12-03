@@ -1,7 +1,7 @@
 // Run: node test/quotes.test.mjs
 // The morning reading: every entry complete and sourced, every theme well stocked, a different
 // reading each day (all of them before any repeats), the theme and Goggins choices respected.
-import { QUOTES, THEMES, THEME_NAMES, GROUPS, GROUP_NAMES, cleanReading, pool, readingFor, spokenReading } from '../quotes.js';
+import { QUOTES, THEMES, THEME_NAMES, GROUPS, GROUP_NAMES, cleanReading, pool, pickReading, spokenReading } from '../quotes.js';
 import { suite } from './lib/t.mjs';
 
 const { check, ok, done } = suite('quotes');
@@ -42,15 +42,19 @@ ok('Goggins off', pool({ goggins: false }).every((q) => q.who !== 'David Goggins
 ok('anime only', pool({ groups: ['anime'] }).every((q) => q.group === 'anime') && pool({ groups: ['anime'] }).length >= 6);
 ok('a theme with nothing from those groups falls back to any theme', pool({ themes: ['hope'], groups: ['goggins'] }).length > 0 && pool({ themes: ['hope'], groups: ['goggins'] }).every((q) => q.group === 'goggins'));
 
-const day = (n) => { const d = new Date(Date.UTC(2026, 11, 2 + n)); return d.toISOString().slice(0, 10); };
-check('same day, same reading', readingFor(day(0), null).id, readingFor(day(0), null).id);
-ok('the next day, a different one', readingFor(day(0), null).id !== readingFor(day(1), null).id);
-check('every reading comes up before any repeats', new Set(Array.from({ length: QUOTES.length }, (_, i) => readingFor(day(i), null).id)).size, QUOTES.length);
-ok('"Another" moves to the next one', readingFor(day(0), null, 1).id === readingFor(day(1), null).id);
-ok('themes mix from day to day', new Set(Array.from({ length: 6 }, (_, i) => readingFor(day(i), null).theme)).size >= 3);
-ok('respects the themes you picked', Array.from({ length: 30 }, (_, i) => readingFor(day(i), { themes: ['sin'], goggins: false })).every((q) => q.theme === 'sin' && q.who !== 'David Goggins'));
-ok('and the groups', Array.from({ length: 30 }, (_, i) => readingFor(day(i), { groups: ['modern', 'anime'] })).every((q) => q.group === 'modern' || q.group === 'anime'));
-ok('works far in the past and future', !!readingFor('1999-01-01', null) && !!readingFor('2099-12-31', null));
+// random picks: a small seeded generator so the test is the same every run
+const seeded = (s) => () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; };
+const run = (r, n, rand) => { const seen = []; for (let i = 0; i < n; i++) seen.push(pickReading(r, seen, rand).id); return seen; };
+check('every reading comes up once before any repeats', new Set(run(null, QUOTES.length, seeded(7))).size, QUOTES.length);
+ok('the order is random: two phones get different orders', run(null, 12, seeded(1)).join() !== run(null, 12, seeded(2)).join());
+ok('and it is not the order they are written in', run(null, QUOTES.length, seeded(3)).join() !== QUOTES.map((q) => q.id).join());
+const all = QUOTES.map((q) => q.id);
+ok('when you have had them all it starts again, never with the one you just had', Array.from({ length: 50 }, (_, i) => pickReading(null, all, seeded(i)).id).every((id) => id !== all[all.length - 1]));
+ok('the edges of the random number are safe', !!pickReading(null, [], () => 0) && !!pickReading(null, [], () => 0.999999999) && !!pickReading(null, [], () => 1));
+ok('themes mix', new Set(run(null, 12, seeded(5)).map((id) => QUOTES.find((q) => q.id === id).theme)).size >= 3);
+ok('respects the themes you picked', run({ themes: ['sin'], goggins: false }, 30, seeded(9)).map((id) => QUOTES.find((q) => q.id === id)).every((q) => q.theme === 'sin' && q.who !== 'David Goggins'));
+ok('and the groups', run({ groups: ['modern', 'anime'] }, 30, seeded(4)).map((id) => QUOTES.find((q) => q.id === id)).every((q) => q.group === 'modern' || q.group === 'anime'));
+ok('a list of one still gives that one', pickReading({ themes: ['sin'], groups: ['goggins'] }, pool({ themes: ['sin'], groups: ['goggins'] }).map((q) => q.id)) != null);
 
 // ---- read aloud
 check('said aloud: the quote, then who said it', spokenReading(QUOTES.find((q) => q.id === 'ma-10-16')), 'No longer talk at all about the kind of man that a good man ought to be, but be such. Marcus Aurelius.');

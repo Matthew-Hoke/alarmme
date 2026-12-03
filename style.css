@@ -407,13 +407,21 @@ body.preview .previewTag { display: block; position: fixed; top: calc(env(safe-a
    lime is for the main action and things that are on; selected chips are filled, so they read without colour. */
 .nightArc { margin: 8px 0 0; display: flex; flex-direction: column; gap: 4px; }
 .nightArc svg { width: 100%; height: auto; display: block; overflow: visible; }
-.arcTrack { fill: none; stroke: var(--line2); stroke-width: 2; }
-.arcDots { fill: none; stroke: var(--text); stroke-width: 2; stroke-dasharray: 2 7; stroke-linecap: round; }
-.arcNow { fill: var(--text); stroke: var(--panel); stroke-width: 3; }
-.arcWake { fill: var(--accent); }
-.arcWakeRing { fill: none; stroke: var(--accent-mid); stroke-width: 2; }
+.arcDots { fill: none; stroke: #5c6570; stroke-width: 1.6; stroke-dasharray: 2 7; stroke-linecap: round; }
+.skyFill { fill: #0a0f26; transition: fill .45s; }
+.skyHorizon { stroke: var(--line2); stroke-width: 2; }
+.skyStars { transition: opacity .5s; }
+.skyStars circle, .skyMoon path { fill: #dfe6f5; }
+.skyBody { opacity: 0; transition: transform .35s cubic-bezier(.2, .8, .2, 1), opacity .4s, color .45s; }
+.nightArc[data-body="sun"] .skySun, .nightArc[data-body="moon"] .skyMoon { opacity: 1; }
+.skySun { color: #ffe08a; }
+.skySun circle { fill: currentColor; }
+.skyRays { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; transition: opacity .45s; }
+@media (prefers-reduced-motion: reduce) { .skyFill, .skyStars, .skyBody, .skyRays { transition: none; } }
+.apIcon { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+#dialAp button { display: flex; align-items: center; justify-content: center; gap: 7px; }
 .nightArc figcaption { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.arcText { color: var(--text); font-weight: 600; text-align: center; }
+.arcText { color: var(--text); font-size: 15px; font-weight: 600; text-align: center; }
 .ringLevel { display: flex; flex-direction: column; align-items: center; gap: 8px; margin-top: 12px; font: 700 12px var(--mono); letter-spacing: .14em; text-transform: uppercase; }
 .pips { display: flex; gap: 6px; }
 .pips i { width: 34px; height: 8px; border-radius: 4px; border: 1.5px solid currentColor; box-sizing: border-box; }
@@ -433,6 +441,7 @@ body.preview .previewTag { display: block; position: fixed; top: calc(env(safe-a
 .dial .grab:active { cursor: grabbing; }
 .dialHint { margin: 2px 0 0; text-align: center; font: 500 11px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--faint); }
 .nextCard.drafting { border-color: var(--accent-mid); }
+.nextCard.drafting .nextSub { display: none; } /* the label already says New alarm; keeps Set alarm on screen */
 .dialSet { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
 .dialSet .seg { grid-column: 1 / -1; }
 .dialSet .big, .dialSet .ghost { margin: 0; }
@@ -467,10 +476,8 @@ body.preview .previewTag { display: block; position: fixed; top: calc(env(safe-a
 .sceneBox summary { cursor: pointer; font-size: 14px; color: var(--muted); padding: 6px 0; }
 .sceneBox .note { margin: 6px 0; }
 
-/* setting an alarm on the dial: the hands glide to it, lime liquid follows your finger (liquid.js;
-   "difference" cuts the numbers and hands out of it in dark), and a small clock sits in the corner */
-.dialBox { position: relative; isolation: isolate; }
-.liquid { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; mix-blend-mode: difference; }
+/* setting an alarm on the dial: the hands glide to it, and a small clock sits in the corner */
+.dialBox { position: relative; }
 .dial .secondHand { transition: opacity .25s; }
 .dial.setting .secondHand { opacity: 0; }
 .miniClock { position: absolute; left: 0; top: 0; z-index: 2; width: 60px; min-height: 44px; padding: 0; background: transparent; display: flex; flex-direction: column; align-items: center; gap: 3px; -webkit-tap-highlight-color: transparent; }

@@ -413,7 +413,7 @@ try {
   ok('in 5-minute steps', /:\d[05]/.test(await text('nextTime')), await text('nextTime'));
   ok('a 20-minute draft gets no sleep-cycle note either', !(await js(visible('sleepHint'))), await text('sleepHint'));
   const draftTime = await text('nextTime');
-  // the big hands glide to the alarm, the liquid pours, and the small clock keeps the time now
+  // the big hands glide to the alarm, the sky shows its sun or moon, and the small clock keeps the time now
   const hourAt = `Number(/rotate\\(([\\d.]+)/.exec(document.querySelector('#dial .hourHand').getAttribute('transform'))[1])`;
   const miniAt = `Number(/rotate\\(([\\d.]+)/.exec(document.querySelector('#mini .hourHand').getAttribute('transform'))[1])`;
   const dm = /(\d+):(\d+)/.exec(draftTime), draftAngle = ((Number(dm[1]) % 12) + Number(dm[2]) / 60) * 30;
@@ -422,7 +422,9 @@ try {
   await sleep(900);
   ok('the big hour hand glides to the alarm you are setting', off(await js(hourAt), draftAngle) < 0.6, `${await js(hourAt)} vs ${draftAngle}`);
   ok('the small clock keeps the time now', off(await js(miniAt), nowAngle()) < 0.6 && (await text('miniLabel')) === 'Now');
-  ok('the liquid is poured on the dial', (await js(`(() => { const c = document.getElementById('liquid'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 200) n++; return n; })()`)) > 300);
+  const dh = (Number(dm[1]) % 12) + (/PM/.test(draftTime) ? 12 : 0), isDay = dh >= 6 && dh < 18;
+  ok('the sky under the clock shows the sun by day and the moon by night, with the time until you are up', (await js(`document.getElementById('nightArc').dataset.body`)) === (isDay ? 'sun' : 'moon') && /min until you're up$/.test(await text('arcText')) && (await js(`getComputedStyle(document.getElementById(${JSON.stringify(isDay ? 'skySun' : 'skyMoon')})).opacity`)) === '1' && /translate\(/.test(await js(`document.getElementById(${JSON.stringify(isDay ? 'skySun' : 'skyMoon')}).style.transform`)), `${await js(`document.getElementById('nightArc').dataset.body`)} ${await text('arcText')}`);
+  ok('AM and PM carry a sun and a moon', (await js(`document.querySelectorAll('#dialAp .apIcon').length`)) === 2);
   await click('#miniClock');
   await sleep(900);
   ok('tap the small clock to make it the main one: the big hands show now, the small one the alarm', off(await js(hourAt), nowAngle()) < 0.6 && off(await js(miniAt), draftAngle) < 0.6 && (await text('miniLabel')) === 'Alarm', `${await js(hourAt)} ${await js(miniAt)} ${await text('miniLabel')}`);
@@ -433,7 +435,7 @@ try {
   await click('#dialOk');
   ok('Set keeps it as a one-time alarm', (await text('nextTime')) === draftTime && (await text('nextInfo')) === 'One-time alarm' && (await js(visible('dialSet'))) === false, `${await text('nextTime')} ${await text('nextInfo')}`);
   await sleep(1200);
-  ok('after Set the hands are back on the time now and the liquid has drained', off(await js(hourAt), nowAngle()) < 0.6 && (await js(`(() => { const c = document.getElementById('liquid'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 3; i < d.length; i += 4) if (d[i]) return false; return true; })()`)) === true, String(await js(hourAt)));
+  ok('after Set the hands are back on the time now', off(await js(hourAt), nowAngle()) < 0.6, String(await js(hourAt)));
   await click('#nextRemove');
 
   // ---- 3. offline

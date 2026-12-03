@@ -7,10 +7,10 @@
 // This file is the screens and the alarm itself.
 import { renderLevel, renderSilence, wavBlob, lineAt, LOOP, LINES, SR } from './sounds.js';
 import { makeDial, makeMini, handAngles, timeAngles, glide, pointAngle, dialMinutes, nearestHalf, soonestHalf } from './clock.js';
-import { makeLiquid } from './liquid.js';
+import { skyLook, skyWord, arcPoint } from './sky.js';
 import { cleanPlace, cleanUnit, cleanQuery, forecastUrl, geocodeUrl, parseGeocode, parseForecast, describe, ICONS, outlook,
   hourAt, weatherAt, dayOf, isDayAt, deg, spoken, MAX_AGE, TOO_OLD } from './weather.js';
-import { THEMES, THEME_NAMES, GROUPS, GROUP_NAMES, cleanReading, readingFor, spokenReading } from './quotes.js';
+import { THEMES, THEME_NAMES, GROUPS, GROUP_NAMES, cleanReading, pool as readingPool, pickReading, spokenReading } from './quotes.js';
 import { standingCheck, HopCounter, MotionHopCounter, levelAt } from './hop.js';
 import { whyProgress } from './why.js';
 import { DAY_SHORT, DAY_LONG, WEEK_ORDER, dayKeyOf, dateOf, addDays, atTime, cleanSemester, cleanClass, classesOn,
@@ -810,12 +810,12 @@ const stillMotion = matchMedia('(prefers-reduced-motion: reduce)');
 let clockAlarmAt = null, clockSub = null, clockRaf = 0;
 const dialSub = () => clockSub || { label: DAY_SHORT[new Date().getDay()].toUpperCase() };
 // While you set an alarm on the dial, its hour and minute hands glide to that time (and back after),
-// lime liquid pours round the rim after your finger (liquid.js), and the small clock in the corner
+// the sky under the clock moves its sun or moon to that time (sky.js), and the small clock in the corner
 // keeps the time now. Tap the small clock to make it the main one: then the big hands always show
 // the time now and the small clock shows the alarm (state.face = 'time').
-const mini = makeMini($('mini')), liquid = makeLiquid($('liquid'));
+const mini = makeMini($('mini'));
 const shown = { h: null, m: null }; // where the big hands are drawn
-let finger = null, clockT = 0;      // finger: [x, y] on the dial's 200 grid while it drags the rim
+let clockT = 0;
 const timeFace = () => state.face === 'time';
 function drawClock(t = performance.now()) {
   const now = new Date(), real = handAngles(now), still = stillMotion.matches;
@@ -827,10 +827,8 @@ function drawClock(t = performance.now()) {
   shown.h = glide(shown.h ?? want.h, want.h, k); shown.m = glide(shown.m ?? want.m, want.m, k);
   const alarm = dialDraft ? timeAngles(dialDraft.mins) : clockAlarmAt ? timeAngles(new Date(clockAlarmAt).getHours() * 60 + new Date(clockAlarmAt).getMinutes()) : null;
   mini.set(timeFace() && alarm ? alarm : real);
-  liquid.aim({ on: !!dialDraft && !still, start: real.h, sweep: clockAlarmAt ? Math.max(0, Math.min(360, ((clockAlarmAt - now.getTime()) / 3600e3) * 30)) : 0, finger });
-  const wet = liquid.frame(t);
   $('dial').classList.toggle('setting', setting);
-  dial.set({ now, alarmAt: clockAlarmAt, sub: dialSub(), hands: shown, arc: !wet });
+  dial.set({ now, alarmAt: clockAlarmAt, sub: dialSub(), hands: shown });
 }
 function renderMini() {
   const alarm = timeFace() && (dialDraft || clockAlarmAt);
@@ -985,7 +983,6 @@ function draftNext() {
 }
 function dialDrag(e) {
   const r = $('dial').getBoundingClientRect(), now = new Date();
-  finger = [((e.clientX - r.left) / r.width) * 200, ((e.clientY - r.top) / r.height) * 200];
   const pos = dialMinutes(pointAngle(r.left + r.width / 2, r.top + r.height / 2, e.clientX, e.clientY));
   const mins = dialDraft ? nearestHalf(pos, dialDraft.mins) : soonestHalf(pos, now.getHours() * 60 + now.getMinutes());
   if (dialDraft && dialDraft.mins === mins) return;
@@ -996,7 +993,7 @@ function dialDrag(e) {
 }
 if (dial.grab) {
   let dragging = false;
-  const end = () => { dragging = false; finger = null; };
+  const end = () => { dragging = false; };
   dial.grab.addEventListener('pointerdown', (e) => { dragging = true; try { dial.grab.setPointerCapture(e.pointerId); } catch { /* fine without */ } e.preventDefault(); dialDrag(e); });
   dial.grab.addEventListener('pointermove', (e) => { if (dragging) dialDrag(e); });
   dial.grab.addEventListener('pointerup', end);
@@ -1035,14 +1032,21 @@ function sleepHint(wakeAt) {
 }
 function showSleep(id, wakeAt) { const t = wakeAt ? sleepHint(wakeAt) : ''; $(id).textContent = t; $(id).classList.toggle('hidden', !t); }
 
-// The night arc on the next-alarm card: the last 12 hours before the alarm, with "now" moving along it.
+// The sky on the next-alarm card: the sun or moon where it is at the alarm's time of day (it moves as
+// you drag the clock: the sun reddens as it sets on the right, then night falls and the moon rises),
+// and how long until you're up.
 function renderArc(next) {
   const left = next ? next.at - Date.now() : 0, on = !!next && left > 0 && left <= 24 * 3600e3;
   $('nightArc').classList.toggle('hidden', !on);
   if (!on) return;
-  const t = 1 - Math.min(1, left / (12 * 3600e3)), u = 1 - t;
-  $('arcNow').setAttribute('cx', (u * u * 8 + 2 * u * t * 175 + t * t * 342).toFixed(1));
-  $('arcNow').setAttribute('cy', (u * u * 72 + 2 * u * t * -24 + t * t * 72).toFixed(1));
+  const d = new Date(next.at), mins = d.getHours() * 60 + d.getMinutes(), look = skyLook(mins), [x, y] = arcPoint(look.t);
+  $('nightArc').dataset.body = look.body;
+  $(look.body === 'sun' ? 'skySun' : 'skyMoon').style.transform = `translate(${x}px, ${y}px)`;
+  $('skyFill').style.fill = look.sky;
+  $('skySun').style.color = look.sun;
+  $('skyRays').style.opacity = String(look.rays);
+  $('skyStars').style.opacity = String(look.stars);
+  $('arcPhase').textContent = skyWord(mins);
   $('arcText').textContent = `${fmtIn(left)} until you're up`;
   $('arcWake').textContent = fmtTime(next.at);
 }
@@ -1088,19 +1092,28 @@ function renderToday() {
 $('nextRemove').addEventListener('click', () => { state.once = dropOneOff(state.once, $('nextRemove').dataset.day); setDoneText = ''; save(); renderTab(); });
 
 // ---------------------------------------------------------------- the morning reading
-// One reading a day (the same on Today and the done screen), from the themes you picked; "Another
-// one" moves on for the rest of the day. The story behind it opens on a tap.
+// One reading a day (the same on Today and the done screen), picked at random from the themes you
+// chose; "Another one" picks another at random for the rest of the day. None repeats until you've
+// had them all (state.readSeen). The story behind it opens on a tap.
+function newReading() {
+  const seen = Array.isArray(state.readSeen) ? state.readSeen.filter((id) => typeof id === 'string').slice(-400) : [];
+  const q = pickReading(state.reading, seen);
+  const list = readingPool(state.reading);
+  state.readSeen = list.every((x) => x.id === q.id || seen.includes(x.id)) ? [q.id] : [...seen, q.id]; // all had: start again
+  state.readPick = { day: todayKey(), id: q.id };
+  save();
+  return q;
+}
 function todayReading() {
-  const skip = state.readSkip && state.readSkip.day === todayKey() ? Math.max(0, Math.min(999, Number(state.readSkip.n) || 0)) : 0;
-  return readingFor(todayKey(), state.reading, skip);
+  const p = state.readPick;
+  const q = p && p.day === todayKey() ? readingPool(state.reading).find((x) => x.id === p.id) : null;
+  return q || newReading();
 }
 function renderReading(card, turn = false) {
   if (!card.firstElementChild) {
     card.append($('readTpl').content.cloneNode(true));
     card.querySelector('.readNext').addEventListener('click', () => {
-      const n = state.readSkip && state.readSkip.day === todayKey() ? (Number(state.readSkip.n) || 0) + 1 : 1;
-      state.readSkip = { day: todayKey(), n };
-      save();
+      newReading();
       renderReading(card, true);
     });
   }
