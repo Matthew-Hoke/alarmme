@@ -44,6 +44,15 @@ export function soonestHalf(pos, nowMins) {
   return wait(pos) <= wait(pos + 720) ? pos : pos + 720;
 }
 
+// The hour and minute hand angles for a time of day in minutes (0 to 1439).
+export const timeAngles = (mins) => ({ h: ((mins % 720) / 720) * 360, m: (mins % 60) * 6 });
+// One step of a hand gliding from angle cur to angle target the short way round (k: 0 = stay, 1 = arrive).
+export function glide(cur, target, k) {
+  const d = ((((target - cur) % 360) + 540) % 360) - 180;
+  const a = Math.abs(d) < 0.05 ? target : cur + d * k;
+  return ((a % 360) + 360) % 360;
+}
+
 function node(parent, tag, attrs = {}, text) {
   const e = document.createElementNS(NS, tag);
   for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v));
@@ -54,6 +63,8 @@ function node(parent, tag, attrs = {}, text) {
 
 // Draws the dial into an empty <svg>. Returns set({ now, alarmAt, date, sub }) to move it:
 // sub = { icon: path, text: '48°' } for the small dial at 6 (weather), or { label: 'TUE' }.
+// hands = { h, m } turns the hour and minute hands to those angles instead of the time now (the
+// alarm you're setting); arc = false hides the sleep arc (the liquid is drawn in its place).
 export function makeDial(svg, { id = 'dial', seconds = true, drag = false } = {}) {
   svg.setAttribute('viewBox', '0 0 200 200');
   const defs = node(svg, 'defs');
@@ -125,13 +136,13 @@ export function makeDial(svg, { id = 'dial', seconds = true, drag = false } = {}
   let last = {};
   return {
     grab,
-    set({ now = new Date(), alarmAt = null, sub = null } = {}) {
+    set({ now = new Date(), alarmAt = null, sub = null, hands = null, arc: showArc = true } = {}) {
       const a = handAngles(now);
-      turn(hour, a.h); turn(minute, a.m);
+      turn(hour, hands ? hands.h : a.h); turn(minute, hands ? hands.m : a.m);
       if (second) turn(second, a.s);
       const day = String(now.getDate());
       if (last.day !== day) { date.textContent = day; last.day = day; }
-      const arcD = sleepArc(now.getTime(), alarmAt);
+      const arcD = showArc ? sleepArc(now.getTime(), alarmAt) : '';
       if (last.arc !== arcD) { arc.setAttribute('d', arcD); last.arc = arcD; }
       alarmHand.style.display = mark.style.display = alarmAt ? '' : 'none';
       if (alarmAt) { const aa = hourAngle(alarmAt); turn(alarmHand, aa); turn(mark, aa); }
@@ -145,4 +156,19 @@ export function makeDial(svg, { id = 'dial', seconds = true, drag = false } = {}
       }
     },
   };
+}
+
+// The small clock in the corner of Today: a bezel, 12 ticks and two hands. set({ h, m }) turns them.
+export function makeMini(svg) {
+  svg.setAttribute('viewBox', '0 0 200 200');
+  node(svg, 'circle', { cx: C, cy: C, r: 94, class: 'bezel' });
+  for (let i = 0; i < 12; i++) {
+    const [x1, y1] = polar(i * 30, i % 3 ? 76 : 68), [x2, y2] = polar(i * 30, 82);
+    node(svg, 'line', { x1, y1, x2, y2, class: 'miniTick' });
+  }
+  const hour = node(svg, 'line', { x1: C, y1: 108, x2: C, y2: 56, class: 'miniHand hourHand' });
+  const minute = node(svg, 'line', { x1: C, y1: 110, x2: C, y2: 30, class: 'miniHand minuteHand' });
+  node(svg, 'circle', { cx: C, cy: C, r: 8, class: 'cap' });
+  const turn = (g, a) => g.setAttribute('transform', `rotate(${f(a)} ${C} ${C})`);
+  return { set({ h, m }) { turn(hour, h); turn(minute, m); } };
 }

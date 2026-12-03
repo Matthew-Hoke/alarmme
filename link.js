@@ -4,7 +4,7 @@
 // Pure functions: tested in test/link.test.mjs.
 import { cleanSemester } from './semester.js';
 
-const STOP = ['type', 'hops'];
+const STOP = ['type', 'hops', 'walk'];
 const RAMPS = [20, 40, 90];
 const cleanName = (s) => String(s ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 24);
 const hm = (t) => t.replace(':', '');               // '07:30' -> '0730'

@@ -1,6 +1,6 @@
 // Run: node test/semester.test.mjs
 // A semester of class-based alarms. Dates are local time; 2027-01-12 is a Tuesday.
-import { DAY_SHORT, alarmStreak, newSemester, cleanSemester, cleanClass, classesOn, firstClass, wakeFor, weekPlan, breakOn,
+import { DAY_SHORT, sceneTimes, alarmStreak, newSemester, cleanSemester, cleanClass, classesOn, firstClass, wakeFor, weekPlan, breakOn,
   alarmOn, nextAlarm, cleanOnce, cleanOneOffs, setOneOff, dropOneOff, wakeToday, clockAlarms, daysText, semesterProgress, addDays, dayKeyOf,
   fromMin, toMin } from '../semester.js';
 import { suite } from './lib/t.mjs';
@@ -137,5 +137,10 @@ check('streak: missed Thu breaks it', alarmStreak(sem, hits('2027-01-13', '2027-
 check('streak: across spring break', alarmStreak(sem, hits('2027-03-12', '2027-03-22'), at(2027, 3, 22, 12)), 2);
 check('streak: none', alarmStreak(sem, hits(), at(2027, 1, 15, 12)), 0);
 check('classes keep their details', strip(sem.classes[0]), { name: 'Calc II', days: [1, 3, 5], time: '09:00' });
+
+// ---- the smart-home Sunrise scene, before each Clock alarm
+check('scene 15 min before', sceneTimes([{ time: '07:30', days: [1, 3, 5] }], 15), [{ time: '07:15', days: [1, 3, 5], alarm: '07:30' }]);
+check('before a 00:10 alarm: the evening before', sceneTimes([{ time: '00:10', days: [1, 2] }], 20), [{ time: '23:50', days: [0, 1], alarm: '00:10' }]);
+check('Sunday 00:05 alarm: Saturday evening scene', sceneTimes([{ time: '00:05', days: [0] }], 15)[0].days, [6]);
 
 done();

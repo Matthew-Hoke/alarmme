@@ -2,10 +2,12 @@
 // Screens: tabs (Today, Week, Classes, Settings) -> armed -> ringing -> check (type or camera) -> done.
 // Logic lives in tested modules: semester.js (schedule), link.js (wake link), why.js (typing check),
 // hop.js (camera check), sounds.js (the alarm song), weather.js (the forecast), clock.js (the dial),
-// quotes.js (the morning reading).
+// quotes.js (the morning reading), nlp.js (typed alarms), ics.js (calendar import), steps.js (walk
+// check), dawn.js (gentle wake-up), radial.js (sleep cycles), briefing.js (what's said once you're up).
 // This file is the screens and the alarm itself.
 import { renderLevel, renderSilence, wavBlob, lineAt, LOOP, LINES, SR } from './sounds.js';
-import { makeDial, pointAngle, dialMinutes, nearestHalf, soonestHalf } from './clock.js';
+import { makeDial, makeMini, handAngles, timeAngles, glide, pointAngle, dialMinutes, nearestHalf, soonestHalf } from './clock.js';
+import { makeLiquid } from './liquid.js';
 import { cleanPlace, cleanUnit, cleanQuery, forecastUrl, geocodeUrl, parseGeocode, parseForecast, describe, ICONS, outlook,
   hourAt, weatherAt, dayOf, isDayAt, deg, spoken, MAX_AGE, TOO_OLD } from './weather.js';
 import { THEMES, THEME_NAMES, GROUPS, GROUP_NAMES, cleanReading, readingFor, spokenReading } from './quotes.js';
@@ -13,8 +15,14 @@ import { standingCheck, HopCounter, MotionHopCounter, levelAt } from './hop.js';
 import { whyProgress } from './why.js';
 import { DAY_SHORT, DAY_LONG, WEEK_ORDER, dayKeyOf, dateOf, addDays, atTime, cleanSemester, cleanClass, classesOn,
   wakeFor, weekPlan, alarmOn, nextAlarm, cleanOneOffs, setOneOff, dropOneOff, wakeToday, clockAlarms, daysText,
-  semesterProgress, alarmStreak, LIMITS } from './semester.js';
+  semesterProgress, alarmStreak, sceneTimes, LIMITS } from './semester.js';
 import { wakeLink, applyLink, readLink } from './link.js';
+import { parseAlarm } from './nlp.js';
+import { classesFromIcs } from './ics.js';
+import { StepCounter, STEPS_NEEDED } from './steps.js';
+import { WINDOWS as DAWN_WINDOWS, startDawn, sunriseColor, hapticEvery } from './dawn.js';
+import { lightSleep, nearLight, FALL_ASLEEP } from './radial.js';
+import { briefing } from './briefing.js';
 
 // Google's MediaPipe pose model for the camera check (loaded by the phone, cached by sw.js).
 const VISION_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs';
@@ -32,7 +40,7 @@ const $ = (id) => document.getElementById(id);
 const KEY = 'alarmme.v1', LOG_KEY = 'alarmme.log';
 const safeJSON = (s) => { try { return JSON.parse(s); } catch { return null; } };
 const state = Object.assign(
-  { name: '', stopWith: 'type', ramp: 40, sirenMax: 4, facing: 'user', editedAt: 0, once: [], voice: '', lastSet: '', wx: null, wxUnit: '', reading: null, readSkip: null,
+  { name: '', stopWith: 'type', ramp: 40, sirenMax: 4, dawn: 5, amber: true, facing: 'user', editedAt: 0, once: [], voice: '', lastSet: '', wx: null, wxUnit: '', reading: null, readSkip: null,
     alarmAt: null, armKey: null, ringingSince: null, ringKey: null, scheduledAt: null,
     fromWake: false, practice: false, lastDoneAt: null,
     clockSig: '', linkAt: 0, shortcutDone: false, verifiedAt: 0 }, // lock-screen setup progress
@@ -63,7 +71,7 @@ function fmtIn(ms) {
 const dayWord = (key) => (key === todayKey() ? 'Today' : key === addDays(todayKey(), 1) ? 'Tomorrow' : DAY_LONG[dateOf(key).getDay()]);
 
 // ---------------------------------------------------------------- screens
-const SCREENS = ['setup', 'armed', 'ringing', 'challenge', 'confirm', 'done'];
+const SCREENS = ['setup', 'armed', 'ringing', 'challenge', 'confirm', 'walk', 'done'];
 let current = 'setup';
 function show(id) {
   const changed = current !== id;
@@ -234,8 +242,10 @@ const elapsed = () => (state.ringingSince ? Date.now() - state.ringingSince : 0)
 // What the phone says once you're up: today's reading first (unless you switched that off in
 // Settings), a short pause, then good morning with the time, the weather and your first class.
 function morningLine() {
-  const n = spokenName(), c = ringFirst(), w = spoken(weather.usable(), Date.now(), todayKey());
-  return `Good morning${n ? `, ${n}` : ''}. It's ${fmtTime(Date.now())}.${w ? ` ${w}` : ''}${c ? ` ${c.name} is at ${fmtHM(c.time)}.` : ''}`;
+  const fc = weather.usable(), key = state.ringKey || todayKey(), day = fc ? dayOf(fc, key) : null;
+  const classes = classesOn(state.sem, dateOf(key).getDay()).map((c) => ({ name: c.name, timeText: fmtHM(c.time), place: c.place }));
+  return briefing({ name: spokenName(), timeText: fmtTime(Date.now()), weatherLine: spoken(fc, Date.now(), todayKey()),
+    rainPop: day ? day.pop : null, classes, streak: state.practice ? 0 : streakNow() });
 }
 function sayMorning() {
   speech.stop();
@@ -299,6 +309,7 @@ function arm(test) {
 }
 function updateArmed() {
   if (!state.alarmAt) return;
+  $('armed').classList.toggle('amber', state.amber !== false);
   $('armedNow').textContent = fmtTime(Date.now());
   $('armedInfo').textContent = `Alarm ${fmtTime(state.alarmAt)} · rings in ${fmtIn(state.alarmAt - Date.now())}`;
   const c = state.armKey && !state.practice ? classesOn(state.sem, dateOf(state.armKey).getDay())[0] : null;
@@ -312,15 +323,48 @@ function updateArmed() {
   warn.textContent = wakeOk === false ? 'The screen may auto-lock and stop the alarm. Tap here, or set Settings › Display & Brightness › Auto-Lock › Never.' : '';
   warn.classList.toggle('hidden', wakeOk !== false);
 }
-function disarm() { state.alarmAt = null; save(); audio.stop(); speech.stop(); releaseAwake(); show('setup'); showTab('today'); }
+function disarm() { stopDawn(); state.alarmAt = null; save(); audio.stop(); speech.stop(); releaseAwake(); show('setup'); showTab('today'); }
+
+// ---------------------------------------------------------------- gentle wake-up (keep-open mode only)
+// The last few minutes before the alarm (Settings: off, 3, 5 or 10): dawn.js's soft soundscape fades
+// in, the night screen goes from black through indigo and crimson to gold, and the phone taps faster.
+// Only while alarmMe is open: iPhone won't play sound from a locked page. It never holds up the
+// alarm: ring() stops it first. Practice runs skip it.
+let dawn = null; // { at, sound, tapAt }
+const dawnMins = () => (DAWN_WINDOWS.includes(state.dawn) ? state.dawn : 0);
+function stopDawn(fade = 1.2) {
+  if (!dawn) return;
+  try { dawn.sound && dawn.sound.stop(fade); } catch {}
+  dawn = null;
+  delete document.body.dataset.dawn;
+  $('armed').style.background = '';
+}
+function runDawn(now) {
+  const secs = state.practice ? 0 : dawnMins() * 60, left = state.alarmAt ? (state.alarmAt - now) / 1000 : 0;
+  if (!secs || current !== 'armed' || left <= 0 || left > secs) { if (left > secs || !secs) stopDawn(); return; }
+  const into = secs - left, p = into / secs;
+  if (!dawn || dawn.at !== state.alarmAt) {
+    stopDawn(0.2);
+    let sound = null;
+    try { if (audio.ctx) { audio.ctx.resume().catch(() => {}); sound = startDawn(audio.ctx, secs, into); } } catch { sound = null; }
+    dawn = { at: state.alarmAt, sound, tapAt: now };
+  } else if (!dawn.sound && audio.ctx && audio.ctx.state === 'running') { // reopened: sound once a tap allows it
+    try { dawn.sound = startDawn(audio.ctx, secs, into); } catch {}
+  }
+  const color = sunriseColor(p);
+  $('armed').style.background = color;
+  document.body.dataset.dawn = color;
+  if (!stillMotion.matches && now >= dawn.tapAt) { haptic(); dawn.tapAt = now + hapticEvery(p) * 1000; }
+}
 
 // ---------------------------------------------------------------- ringing
 function ring({ key, scheduledAt }) {
+  stopDawn(0.3);
   state.alarmAt = null; state.ringKey = key; state.scheduledAt = scheduledAt; state.ringingSince = Date.now();
   save(); startRinging();
 }
 function startRinging() {
-  if (current !== 'challenge' && current !== 'confirm') show('ringing');
+  if (current !== 'challenge' && current !== 'confirm' && current !== 'walk') show('ringing');
   const c = ringFirst();
   $('ringClassText').textContent = c ? `${c.name} · ${fmtHM(c.time)}` : '';
   if (c && c.place) { const p = document.createElement('span'); p.className = 'ringPlace'; p.textContent = c.place; $('ringClassText').append(p); }
@@ -334,9 +378,10 @@ function startRinging() {
   $('ringWx').classList.toggle('hidden', !h);
   weather.refresh();
   $('caption').textContent = '';
-  $('imup').textContent = state.stopWith === 'hops' ? 'I\'m up. Start the camera' : 'I\'m up';
+  $('imup').textContent = state.stopWith === 'hops' ? 'I\'m up. Start the camera' : state.stopWith === 'walk' ? 'I\'m up. Start walking' : 'I\'m up';
   $('ringHelp').textContent = state.stopWith === 'hops'
     ? 'Prop the phone up and step back so it sees you head to toe, then do 3 hops.'
+    : state.stopWith === 'walk' ? `Tap I'm up, then walk ${STEPS_NEEDED} steps with the phone in your hand. There is no snooze.`
     : 'Tap I\'m up, then type the check. There is no snooze.';
   speech.stop(); // nothing talks over the alarm (see sound)
   keepAwake();
@@ -347,7 +392,7 @@ let calmUntil = 0;
 function escalate() {
   if (!state.ringingSince) return;
   let lvl = Math.min(levelAt(elapsed(), state.ramp), state.sirenMax);
-  const calm = current === 'confirm' && Date.now() < calmUntil;
+  const calm = (current === 'confirm' || current === 'walk') && Date.now() < calmUntil;
   if (calm) lvl = Math.min(lvl, 1);
   audio.setLevel(lvl);
   document.body.dataset.level = String(Math.max(0, audio.level)); // the screen flashes with what's playing
@@ -369,6 +414,7 @@ function showLevel(n) {
 // ---------------------------------------------------------------- check: type it
 const typeTarget = () => { const c = ringFirst(); return c ? `I am up for ${c.name}` : 'I am up and out of bed'; };
 function startTypeCheck() {
+  stopWalk();
   $('typeTarget').dataset.target = typeTarget();
   typedOk = [];
   $('typeInput').value = '';
@@ -400,6 +446,48 @@ $('typeInput').addEventListener('input', () => {
   if (renderTyping($('typeInput').value).complete) { $('typeInput').blur(); finishAlarm(); } else escalate();
 });
 $('typeInput').addEventListener('focus', () => { calmUntil = Date.now() + CALM_MS; escalate(); });
+
+// ---------------------------------------------------------------- check: walk 30 steps
+// steps.js counts steps from the motion sensor. iPhone asks permission first, and only inside a tap,
+// so startWalk() is called straight from the I'm up tap. Walking keeps the alarm low; stop and it
+// comes back. No sensor (a computer, or motion turned off): it says so, and the type check is a tap away.
+const WALK_CALM_MS = 8000;
+let walk = null; // { counter, on, got, timer }
+function stopWalk() { if (!walk) return; window.removeEventListener('devicemotion', walk.on); clearTimeout(walk.timer); walk = null; }
+function noSensor(text) { $('walkNoSensor').textContent = `${text} Tap below to type the check instead.`; $('walkNoSensor').classList.remove('hidden'); }
+function startWalk() {
+  stopWalk();
+  const ask = typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function'
+    ? DeviceMotionEvent.requestPermission().catch(() => 'denied') : Promise.resolve('granted'); // in the tap
+  const me = (walk = { counter: new StepCounter(), got: false, timer: 0, on: null });
+  show('walk');
+  $('stepCount').textContent = `0/${STEPS_NEEDED}`;
+  $('walkCoach').textContent = 'Hold the phone and walk. It goes quiet while you keep walking.';
+  $('walkNoSensor').classList.add('hidden');
+  speech.stop();
+  escalate();
+  setTimeout(() => audio.ensure(), 400);
+  ask.then((answer) => {
+    if (walk !== me) return;
+    if (answer !== 'granted') { noSensor('Motion access is off for this page.'); return; }
+    me.on = (e) => {
+      const a = e.accelerationIncludingGravity;
+      if (!a || a.x === null) return;
+      me.got = true;
+      const r = me.counter.update({ t: e.timeStamp, x: a.x, y: a.y, z: a.z });
+      if (r.event !== 'step') return;
+      $('stepCount').textContent = `${Math.min(r.steps, STEPS_NEEDED)}/${STEPS_NEEDED}`;
+      replay($('stepCount'), 'bump');
+      haptic();
+      calmUntil = Date.now() + WALK_CALM_MS;
+      escalate();
+      if (r.steps >= STEPS_NEEDED) { stopWalk(); finishAlarm(); return; }
+      $('walkCoach').textContent = r.steps < 5 ? 'Keep walking' : `${STEPS_NEEDED - r.steps} to go`;
+    };
+    window.addEventListener('devicemotion', me.on);
+    me.timer = setTimeout(() => { if (walk === me && !me.got) noSensor('No motion sensor here.'); }, 3000);
+  });
+}
 
 // ---------------------------------------------------------------- check: camera + 3 hops
 const cam = $('cam'), view = $('view'), vctx = view.getContext('2d');
@@ -538,6 +626,7 @@ function finishAlarm({ emergency = false, motion = false } = {}) {
   const first = !emergency && !state.practice && !!state.scheduledAt && Date.now() - state.scheduledAt <= FIRST_ALARM_MS;
   if (state.fromWake) state.lastDoneAt = Date.now();
   state.ringingSince = null; state.fromWake = false; save();
+  stopWalk();
   speech.stop(); audio.stop(); releaseAwake();
   if (ch) ch.active = false;
   setTimeout(stopCamera, 300);
@@ -646,7 +735,7 @@ const haptic = (() => {
   let label = null;
   return () => {
     try {
-      if (navigator.vibrate) { navigator.vibrate(8); return; }
+      if (navigator.vibrate) { if (!navigator.userActivation || navigator.userActivation.hasBeenActive) navigator.vibrate(8); return; } // before any tap it's blocked (and logged) anyway
       if (!label) {
         label = document.createElement('label');
         label.setAttribute('aria-hidden', 'true');
@@ -720,7 +809,37 @@ const nightDial = makeDial($('nightDial'), { id: 'nightDial', seconds: false });
 const stillMotion = matchMedia('(prefers-reduced-motion: reduce)');
 let clockAlarmAt = null, clockSub = null, clockRaf = 0;
 const dialSub = () => clockSub || { label: DAY_SHORT[new Date().getDay()].toUpperCase() };
-function drawClock() { dial.set({ now: new Date(), alarmAt: clockAlarmAt, sub: dialSub() }); }
+// While you set an alarm on the dial, its hour and minute hands glide to that time (and back after),
+// lime liquid pours round the rim after your finger (liquid.js), and the small clock in the corner
+// keeps the time now. Tap the small clock to make it the main one: then the big hands always show
+// the time now and the small clock shows the alarm (state.face = 'time').
+const mini = makeMini($('mini')), liquid = makeLiquid($('liquid'));
+const shown = { h: null, m: null }; // where the big hands are drawn
+let finger = null, clockT = 0;      // finger: [x, y] on the dial's 200 grid while it drags the rim
+const timeFace = () => state.face === 'time';
+function drawClock(t = performance.now()) {
+  const now = new Date(), real = handAngles(now), still = stillMotion.matches;
+  const setting = !!dialDraft && !timeFace();
+  const want = setting ? timeAngles(dialDraft.mins) : real;
+  const dt = clockT ? Math.min(0.05, Math.max(0, (t - clockT) / 1000)) : 0.016;
+  clockT = t;
+  const k = still || shown.h == null ? 1 : 1 - Math.exp(-dt * 11);
+  shown.h = glide(shown.h ?? want.h, want.h, k); shown.m = glide(shown.m ?? want.m, want.m, k);
+  const alarm = dialDraft ? timeAngles(dialDraft.mins) : clockAlarmAt ? timeAngles(new Date(clockAlarmAt).getHours() * 60 + new Date(clockAlarmAt).getMinutes()) : null;
+  mini.set(timeFace() && alarm ? alarm : real);
+  liquid.aim({ on: !!dialDraft && !still, start: real.h, sweep: clockAlarmAt ? Math.max(0, Math.min(360, ((clockAlarmAt - now.getTime()) / 3600e3) * 30)) : 0, finger });
+  const wet = liquid.frame(t);
+  $('dial').classList.toggle('setting', setting);
+  dial.set({ now, alarmAt: clockAlarmAt, sub: dialSub(), hands: shown, arc: !wet });
+}
+function renderMini() {
+  const alarm = timeFace() && (dialDraft || clockAlarmAt);
+  $('miniLabel').textContent = alarm ? 'Alarm' : 'Now';
+  $('miniClock').classList.toggle('alarm', !!alarm);
+  $('miniClock').setAttribute('aria-pressed', String(timeFace()));
+  $('miniClock').setAttribute('aria-label', timeFace() ? 'Small clock: your alarm. The big clock shows the time now. Tap to swap them.' : 'Small clock: the time now. The big clock\'s hands move to the alarm you set. Tap to make this the main clock.');
+}
+$('miniClock').addEventListener('click', () => { state.face = timeFace() ? 'alarm' : 'time'; save(); haptic(); renderMini(); drawClock(); });
 // The seconds hand sweeps (every frame) while Today is on screen; with Reduce Motion it ticks once a second.
 function clockFrame() {
   clockRaf = 0;
@@ -766,14 +885,57 @@ function renderSetCard() {
   });
   $('addWeek').setAttribute('aria-pressed', String(draft.week));
   $('addWeekText').textContent = `Add to my week · every ${DAY_LONG[dow]}`;
-  $('setAlarm').textContent = d.passed ? 'Set for tomorrow' : 'Set alarm';
+  $('setAlarm').textContent = typed && !typed.r.error ? 'Set this alarm' : d.passed ? 'Set for tomorrow' : 'Set alarm';
   const usual = draft.week ? wakeFor(state.sem, dow) : alarmOn(state.sem, state.once, d.key);
   const instead = usual.time && usual.time !== d.time ? ` Instead of ${draft.week ? 'the' : 'that day\'s'} ${fmtHM(usual.time)}.` : '';
+  if (!$('setSheet').classList.contains('typedOn')) showSleep('setSleep', atTime(d.key, d.time));
   $('setNote').textContent = (d.passed ? `${shown} has passed today, so it rings tomorrow.` : `Rings ${onDay(d.key)} at ${shown}, in ${fmtIn(atTime(d.key, d.time) - Date.now())}.`)
     + (draft.week ? ` Then every ${DAY_LONG[dow]}.` : '') + instead;
 }
+// Typed alarms (nlp.js): "fri 7am", "in 20 min", "45 min before my first class", "every weekday at 7".
+// The text is only ever parsed and shown as text. A good parse is set by Set alarm or Enter.
+let typed = null; // { text, r }: the last parse of what's in the field
+function typedSummary(r) {
+  if (r.kind === 'weekly') return `${daysText(r.days)} at ${fmtHM(r.time)}, every week`;
+  const w = dayWord(r.key), dow = dateOf(r.key).getDay();
+  const day = w === 'Today' || w === 'Tomorrow' ? `${DAY_LONG[dow]} (${w.toLowerCase()})` : DAY_LONG[dow];
+  return `${day}, ${fmtDate(r.key)} at ${fmtHM(r.time)} · in ${fmtIn(atTime(r.key, r.time) - Date.now())}${r.before ? ` · ${r.before.mins} min before your first class` : ''}`;
+}
+function readTyped() {
+  const text = $('typedAlarm').value.trim(), note = $('typedNote');
+  typed = text ? { text, r: parseAlarm(text, { now: new Date(), firstClass: (dow) => classesOn(state.sem, dow)[0]?.time || null }) } : null;
+  note.classList.toggle('hidden', !typed);
+  note.classList.toggle('bad', !!(typed && typed.r.error));
+  note.textContent = !typed ? '' : typed.r.error ? typed.r.error : `✓ ${typedSummary(typed.r)}`;
+  const good = !!(typed && !typed.r.error);
+  $('setAlarm').textContent = good ? 'Set this alarm' : draftDay().passed ? 'Set for tomorrow' : 'Set alarm';
+  $('setSheet').classList.toggle('typedOn', good); // the wheel's day, week and note step aside for what was typed
+  if (good) showSleep('setSleep', typed.r.kind === 'once' ? atTime(typed.r.key, typed.r.time) : null);
+  else renderSetCard();
+}
+function setTyped() { // true when the typed alarm was set (or refused); false when the field is empty
+  readTyped();
+  if (!typed) return false;
+  const r = typed.r;
+  if (r.error) { replay($('typedNote'), 'shake'); return true; }
+  if (r.kind === 'weekly') {
+    for (const d of r.days) state.sem.days[d] = { mode: 'manual', time: r.time };
+    state.lastSet = r.time;
+    stamp();
+    const hint = lockState().clockMade ? ' Update your Clock alarms to match (Settings › Lock-screen alarm).' : '';
+    setDoneText = `✓ Set: ${daysText(r.days)} at ${fmtHM(r.time)}, every week.${hint}`;
+  } else setDoneText = `✓ Set: ${onDay(r.key)} at ${fmtHM(r.time)}.${setOnce({ key: r.key, time: r.time })}`;
+  $('typedAlarm').value = ''; typed = null;
+  closeSheet();
+  replay($('nextCard'), 'flash');
+  return true;
+}
+$('typedAlarm').addEventListener('input', readTyped);
+$('typedAlarm').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); setTyped(); } });
+
 $('openSet').addEventListener('click', () => {
   draft.offset = 0; draft.week = false;
+  $('typedAlarm').value = ''; readTyped();
   $('newTime').value = state.lastSet || '07:00';
   renderSetCard();
   openSheet('setSheet');
@@ -782,6 +944,7 @@ $('newTime').addEventListener('input', renderSetCard);  // only redraws the text
 $('newTime').addEventListener('change', renderSetCard); // never the field you're setting
 $('addWeek').addEventListener('click', () => { draft.week = !draft.week; renderSetCard(); });
 $('setAlarm').addEventListener('click', () => {
+  if (setTyped()) return; // something typed: that's the alarm
   const d = draftDay(), dow = dateOf(d.key).getDay();
   state.lastSet = d.time;
   let hint;
@@ -822,6 +985,7 @@ function draftNext() {
 }
 function dialDrag(e) {
   const r = $('dial').getBoundingClientRect(), now = new Date();
+  finger = [((e.clientX - r.left) / r.width) * 200, ((e.clientY - r.top) / r.height) * 200];
   const pos = dialMinutes(pointAngle(r.left + r.width / 2, r.top + r.height / 2, e.clientX, e.clientY));
   const mins = dialDraft ? nearestHalf(pos, dialDraft.mins) : soonestHalf(pos, now.getHours() * 60 + now.getMinutes());
   if (dialDraft && dialDraft.mins === mins) return;
@@ -832,7 +996,7 @@ function dialDrag(e) {
 }
 if (dial.grab) {
   let dragging = false;
-  const end = () => { dragging = false; };
+  const end = () => { dragging = false; finger = null; };
   dial.grab.addEventListener('pointerdown', (e) => { dragging = true; try { dial.grab.setPointerCapture(e.pointerId); } catch { /* fine without */ } e.preventDefault(); dialDrag(e); });
   dial.grab.addEventListener('pointermove', (e) => { if (dragging) dialDrag(e); });
   dial.grab.addEventListener('pointerup', end);
@@ -855,6 +1019,21 @@ $('dialOk').addEventListener('click', () => {
   renderToday();
   replay($('nextCard'), 'flash');
 });
+
+// Sleep cycles (radial.js): if you fell asleep about 15 minutes from now, does this alarm come near
+// the end of a 90-minute cycle (lighter sleep, easier to wake)? An estimate: a web page can't read sleep.
+function sleepHint(wakeAt) {
+  const now = Date.now(), left = wakeAt - now;
+  if (!(left >= 3 * 3600e3 && left <= 12 * 3600e3)) return ''; // under 3 h is a nap: cycles don't mean much
+  const minsOf = (ms) => { const d = new Date(ms); return d.getHours() * 60 + d.getMinutes(); };
+  const bed = minsOf(now), hit = nearLight(bed, minsOf(wakeAt));
+  if (hit) return `About ${hit.cycles} sleep cycles (${Math.round(hit.sleep / 6) / 10} h) if you're asleep in ${FALL_ASLEEP} min: a good point to wake. An estimate.`;
+  const marks = lightSleep(bed, [2, 3, 4, 5, 6, 7]).map((l) => now + (FALL_ASLEEP + l.sleep) * 60e3);
+  const before = marks.filter((t) => t < wakeAt).pop(), after = marks.find((t) => t > wakeAt);
+  const pick = [before, after].filter(Boolean).map((t) => fmtTime(Math.round(t / 300e3) * 300e3));
+  return pick.length ? `Mid-cycle if you're asleep in ${FALL_ASLEEP} min. Lighter sleep around ${pick.join(' or ')}. An estimate.` : '';
+}
+function showSleep(id, wakeAt) { const t = wakeAt ? sleepHint(wakeAt) : ''; $(id).textContent = t; $(id).classList.toggle('hidden', !t); }
 
 // The night arc on the next-alarm card: the last 12 hours before the alarm, with "now" moving along it.
 function renderArc(next) {
@@ -889,7 +1068,10 @@ function renderToday() {
   $('nextLabel').textContent = dialDraft ? 'New alarm' : 'Next alarm';
   $('nextCard').classList.toggle('drafting', !!dialDraft);
   $('dialSet').classList.toggle('hidden', !dialDraft);
+  showSleep('sleepHint', dialDraft && next ? next.at : null);
   $('dialHint').classList.toggle('hidden', !!dialDraft);
+  renderMini();
+  if (stillMotion.matches) drawClock();
   if (dialDraft) for (const b of $('dialAp').children) b.classList.toggle('on', (b.dataset.v === 'pm') === (dialDraft.mins >= 720));
   $('nextRemove').classList.toggle('hidden', !(next && next.once));
   $('nextRemove').dataset.day = next && next.once ? next.key : '';
@@ -1267,6 +1449,50 @@ $('classSave').addEventListener('click', () => {
   stamp(); closeSheet();
 });
 $('classDelete').addEventListener('click', () => { state.sem.classes = state.sem.classes.filter((x) => x.id !== editing); editing = null; stamp(); closeSheet(); });
+// Import classes from a calendar file (ics.js). Read on the phone; nothing is uploaded. Classes already
+// here (same name and time) are skipped; everything goes through cleanClass and the class limit.
+const ICS_MAX_BYTES = 2 * 1024 * 1024;
+let icsFound = [];
+const sameClass = (a, b) => a.name.trim().toLowerCase() === b.name.trim().toLowerCase() && a.time === b.time;
+function showIcs(note, list = []) {
+  icsFound = list;
+  $('icsPreview').classList.remove('hidden');
+  $('icsNote').textContent = note;
+  const rows = $('icsRows');
+  rows.textContent = '';
+  for (const c of list) {
+    const row = el('div', 'icsRow'); // not a classRow: these aren't tappable yet
+    const text = el('span', 'dayText');
+    text.append(el('span', 'className', c.name), el('span', 'daySub', `${daysText(c.days)} · ${fmtHM(c.time)}${c.place ? ` · ${c.place}` : ''}`));
+    row.append(text); rows.append(row);
+  }
+  $('icsAdd').classList.toggle('hidden', !list.length);
+  $('icsAdd').textContent = `Add ${list.length} class${list.length === 1 ? '' : 'es'}`;
+}
+function hideIcs() { icsFound = []; $('icsPreview').classList.add('hidden'); $('icsFile').value = ''; }
+async function readIcs(file) {
+  if (!file) return;
+  if (file.size > ICS_MAX_BYTES) { showIcs('That file is too big for a class calendar (over 2 MB). Export just this semester.'); return; }
+  let text = '';
+  try { text = await file.text(); } catch { showIcs('alarmMe couldn\'t read that file.'); return; }
+  const found = classesFromIcs(text).map((c) => cleanClass(c)).filter((c) => c.name && c.days.length);
+  const fresh = found.filter((c) => !state.sem.classes.some((x) => sameClass(x, c)));
+  const skipped = found.length - fresh.length;
+  if (!found.length) { showIcs('No weekly classes found. In your school portal or calendar app, export the semester\'s class schedule as .ics (repeating weekly events), then import it here.'); return; }
+  if (!fresh.length) { showIcs(`All ${found.length} class${found.length === 1 ? ' is' : 'es are'} already here.`); return; }
+  showIcs(`Found ${fresh.length} class${fresh.length === 1 ? '' : 'es'}${skipped ? ` (${skipped} already here, skipped)` : ''}. Check them, then add:`, fresh);
+}
+$('importIcs').addEventListener('click', () => $('icsFile').click());
+$('icsFile').addEventListener('change', () => readIcs($('icsFile').files[0]));
+$('icsCancel').addEventListener('click', hideIcs);
+$('icsAdd').addEventListener('click', () => {
+  const room = Math.max(0, LIMITS.classes - state.sem.classes.length), add = icsFound.slice(0, room), left = icsFound.length - add.length;
+  state.sem.classes = [...state.sem.classes, ...add];
+  hideIcs();
+  stamp(); renderTab();
+  if (left) showIcs(`Added ${add.length}. ${left} left out: up to ${LIMITS.classes} classes.`);
+});
+
 for (const id of ['semStart', 'semEnd']) {
   onCommit($(id), () => {
     state.sem = cleanSemester({ ...state.sem, start: $('semStart').value || state.sem.start, end: $('semEnd').value || state.sem.end });
@@ -1287,9 +1513,17 @@ function renderSettings() {
   for (const b of $('stopWith').querySelectorAll('button')) b.classList.toggle('on', b.dataset.v === state.stopWith);
   $('stopNote').textContent = state.stopWith === 'hops'
     ? 'Prop the phone up, stand back so it sees you head to toe, do 3 hops. Runs on the phone; works offline after the first load.'
+    : state.stopWith === 'walk' ? `Walk ${STEPS_NEEDED} steps holding the phone. It counts with the motion sensor (iPhone asks once). Shaking doesn't count. No sensor? You can type the check instead.`
     : `Type a short line, like "I am up for ${state.sem.classes[0]?.name || 'Calc II'}". Small typos are fine.`;
   $('sirenMax').value = String(state.sirenMax);
   $('ramp').value = String(state.ramp);
+  const dp = $('dawnPick');
+  if (!dp.children.length) for (const m of DAWN_WINDOWS) { const b = el('button', '', m ? `${m} min` : 'Off'); b.type = 'button'; b.dataset.v = String(m); dp.append(b); }
+  for (const b of dp.children) { const on = Number(b.dataset.v) === dawnMins(); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }
+  $('amberNight').setAttribute('aria-pressed', String(state.amber !== false));
+  $('dawnNote').textContent = dawnMins()
+    ? `For the last ${dawnMins()} minutes, soft sounds fade in, the screen turns from night to sunrise and the phone taps faster. Only while alarmMe stays open on screen; then the alarm rings as usual.`
+    : 'No gentle wake-up: the alarm just rings.';
   renderReadSettings();
   renderVoices();
 }
@@ -1307,12 +1541,15 @@ $('voicePick').addEventListener('change', () => { state.voice = $('voicePick').v
 $('voiceTest').addEventListener('click', () => { speech.pickVoice(); sayMorning(); });
 $('name').addEventListener('change', () => { state.name = $('name').value.replace(/\s+/g, ' ').trim().slice(0, 24); touch(); });
 $('stopWith').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; state.stopWith = b.dataset.v; touch(); poseStatus(); });
+$('dawnPick').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; state.dawn = Number(b.dataset.v); save(); renderSettings(); });
+$('amberNight').addEventListener('click', () => { state.amber = state.amber === false; save(); renderSettings(); });
 $('sirenMax').addEventListener('change', () => { state.sirenMax = Number($('sirenMax').value); touch(); });
 $('ramp').addEventListener('change', () => { state.ramp = Number($('ramp').value); touch(); });
 
 // ---------------------------------------------------------------- lock-screen setup
 // Four steps: classes, the Clock alarms, the Shortcut (with a current link), and a test that ticks
 // itself when the wake link opens alarmMe. The status shows on Today and in Settings.
+const SCENE_LEAD = 15; // minutes of smart-light sunrise before each Clock alarm
 const clockSig = () => clockAlarms(state.sem).map((a) => `${a.time}:${a.days.join('')}`).join('|');
 function lockState() {
   const alarms = clockAlarms(state.sem);
@@ -1348,7 +1585,7 @@ function renderLockSheet(s = lockState()) {
   $('stepClock').classList.toggle('warn', s.clockMade && !s.clockCurrent);
   $('stepShortcut').classList.toggle('warn', s.shortcut && !s.linkCurrent);
   const nc = state.sem.classes.length;
-  $('stepClassesText').textContent = nc ? `${nc} class${nc === 1 ? '' : 'es'}, ${s.alarms.length} alarm time${s.alarms.length === 1 ? '' : 's'} a week.` : 'alarmMe works out your alarms from your classes.';
+  $('stepClassesText').textContent = nc ? `${nc} class${nc === 1 ? '' : 'es'}, ${s.alarms.length} alarm time${s.alarms.length === 1 ? '' : 's'} a week.` : 'Your alarms come from your classes.';
   $('goClasses').classList.toggle('hidden', !!nc);
   const list = $('clockList');
   list.textContent = '';
@@ -1360,6 +1597,15 @@ function renderLockSheet(s = lockState()) {
     const b = document.createElement('span'); b.className = 'b'; b.textContent = `Backups ${a.backups.map(fmtHM).join(' and ')}, same days`;
     li.append(t, d, b); list.append(li);
   }
+  // Optional smart-light scenes, 15 min before each Clock alarm (semester.js sceneTimes); not a setup step.
+  const scenes = sceneTimes(s.alarms, SCENE_LEAD), sl = $('sceneList');
+  sl.textContent = '';
+  for (const sc of scenes) {
+    const li = el('li');
+    li.append(el('span', 't', fmtHM(sc.time)), el('span', 'd', daysText(sc.days)), el('span', 'b', `For the ${fmtHM(sc.alarm)} alarm`));
+    sl.append(li);
+  }
+  $('sceneBox').classList.toggle('hidden', !scenes.length);
   $('clockChanged').classList.toggle('hidden', !(s.clockMade && !s.clockCurrent));
   $('clockDone').textContent = s.clockCurrent ? 'Made ✓' : s.clockMade ? 'I updated them' : 'I made them';
   $('clockDone').disabled = !s.alarms.length;
@@ -1367,7 +1613,7 @@ function renderLockSheet(s = lockState()) {
   $('shortcutDone').textContent = s.shortcut && s.linkCurrent ? 'Added ✓' : s.shortcut ? 'I pasted the new link' : 'I added it';
   $('stepTestText').className = `status${state.verifiedAt ? ' ok' : ''}`;
   $('stepTestText').textContent = state.verifiedAt
-    ? `Worked ✓ Your Shortcut opened alarmMe on ${new Date(state.verifiedAt).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}.`
+    ? `Worked ✓ ${new Date(state.verifiedAt).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}`
     : 'Not tested yet.';
   const homeScreen = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
   $('standaloneNote').classList.toggle('hidden', !homeScreen);
@@ -1393,7 +1639,7 @@ $('copyLink').addEventListener('click', () => {
 function wipeAll() {
   for (const k of [KEY, LOG_KEY, WX_KEY]) localStorage.removeItem(k);
   weather.fc = null;
-  Object.assign(state, { name: '', stopWith: 'type', ramp: 40, sirenMax: 4, once: [], voice: '', lastSet: '', wx: null, wxUnit: cleanUnit('', navigator.language), reading: cleanReading(null), readSkip: null,
+  Object.assign(state, { name: '', stopWith: 'type', ramp: 40, sirenMax: 4, dawn: 5, amber: true, once: [], voice: '', lastSet: '', wx: null, wxUnit: cleanUnit('', navigator.language), reading: cleanReading(null), readSkip: null,
     sem: cleanSemester(null), editedAt: Date.now(),
     clockSig: '', linkAt: 0, shortcutDone: false, verifiedAt: 0 });
   save(); renderTab(); renderWeather();
@@ -1409,11 +1655,15 @@ function makeHold(el, ms, onDone) {
   el.addEventListener('contextmenu', (e) => e.preventDefault());
 }
 makeHold($('disarm'), 1500, disarm);
-for (const id of ['sosRing', 'sosHop', 'sosType']) makeHold($(id), 5000, () => { if (state.ringingSince) finishAlarm({ emergency: true }); });
+for (const id of ['sosRing', 'sosHop', 'sosType', 'sosWalk']) makeHold($(id), 5000, () => { if (state.ringingSince) finishAlarm({ emergency: true }); });
 makeHold($('wipe'), 3000, wipeAll);
 $('arm').addEventListener('click', () => arm(false));
 $('test').addEventListener('click', () => arm(true));
-$('imup').addEventListener('click', () => { audio.ensure(); if (state.stopWith === 'hops') startChallenge(); else startTypeCheck(); });
+$('imup').addEventListener('click', () => {
+  audio.ensure();
+  if (state.stopWith === 'hops') startChallenge(); else if (state.stopWith === 'walk') startWalk(); else startTypeCheck();
+});
+$('walkType').addEventListener('click', () => { audio.ensure(); startTypeCheck(); });
 $('retry').addEventListener('click', () => { audio.ensure(); startChallenge(); });
 $('flip').addEventListener('click', () => { state.facing = state.facing === 'user' ? 'environment' : 'user'; save(); audio.ensure(); startChallenge(); });
 $('back').addEventListener('click', () => { speech.stop(); show('setup'); showTab('today'); });
@@ -1439,7 +1689,7 @@ function tick() {
   if (new Date(now).getSeconds() === 30) weather.refresh(); // once a minute; it only fetches every 30 min
   if (current === 'ringing') $('ringNow').textContent = fmtTime(now);
   if (current === 'setup' && tab === 'today' && !openSheetId && new Date(now).getSeconds() === 0) renderToday();
-  if (state.alarmAt) { if (now >= state.alarmAt) ring({ key: state.armKey || todayKey(), scheduledAt: state.practice ? null : state.alarmAt }); else if (current === 'armed') updateArmed(); }
+  if (state.alarmAt) { if (now >= state.alarmAt) ring({ key: state.armKey || todayKey(), scheduledAt: state.practice ? null : state.alarmAt }); else if (current === 'armed') { updateArmed(); runDawn(now); } }
   if (state.ringingSince) { escalate(); audio.ensure(); }
 }
 

@@ -23,6 +23,7 @@ ok('link is URL-safe', /^[A-Za-z0-9_-]+$/.test(new URL(url).searchParams.get('d'
 const got = readLink(new URL(url).searchParams, now);
 check('name', got.name, 'Alex');
 check('turn-off method', got.stopWith, 'hops');
+check('walk 30 steps survives the link', readLink(new URL(wakeLink('https://x.test/', { ...home, stopWith: 'walk' })).searchParams, now).stopWith, 'walk');
 check('ramp', got.ramp, 20);
 check('loudest siren', got.sirenMax, 3);
 check('stamp', got.editedAt, home.editedAt);

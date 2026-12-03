@@ -29,6 +29,8 @@ walk('app.js');
 for (const m of read('app.js').matchAll(/fetch\('([^'/][^']*\.json)'/g)) needed.add(m[1]);
 for (const m of read('index.html').matchAll(/(?:href|src)="([^"#:]+)"/g)) needed.add(m[1]);
 needed.add('index.html');
+// Files the stylesheets load (fonts).
+for (const css of ['style.css', 'motion.css']) for (const m of read(css).matchAll(/url\("?([^")#:]+)"?\)/g)) needed.add(m[1]);
 
 for (const f of [...needed].sort()) ok(`offline list has ${f}`, FILES.includes(f));
 for (const f of FILES) if (f !== './') ok(`${f} exists`, existsSync(join(ROOT, f)));

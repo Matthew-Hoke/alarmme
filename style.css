@@ -2,7 +2,13 @@
    dial's numerals, hairline rules, thin display numerals, instrument labels in monospace, and one
    signal colour, lime, used like lume (it marks what's live: the next alarm, the seconds, the
    main button). Solid colours only: no opacity greys.
-   Type: display = thin system numerals (SF Pro on iPhone); ui = system text; mono = SF Mono. */
+   Type: display = thin system numerals (SF Pro on iPhone); ui = system text; mono = SF Mono;
+   read = Bitter (bundled, fonts/), an upright slab serif drawn for screen reading: tall x-height,
+   open shapes, sturdy strokes, so a quote reads with sleepy eyes. Only the morning reading uses it. */
+@font-face {
+  font-family: "Bitter Read"; src: url("fonts/bitter-latin.woff") format("woff");
+  font-weight: 300 600; font-style: normal; font-display: swap;
+}
 :root {
   --bg: #060708; --panel: #0f1113; --panel2: #16191c; --line: #22262a; --line2: #30353b;
   --text: #ece7dc; --muted: #8f939a; --faint: #7c8088; --dim: #3a3e44;
@@ -11,6 +17,7 @@
   --ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
   --display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display", "Segoe UI", Roboto, sans-serif;
   --mono: ui-monospace, "SF Mono", "Cascadia Mono", "Cascadia Code", Consolas, Menlo, monospace;
+  --read: "Bitter Read", ui-serif, Georgia, serif;
   --serif: ui-serif, "New York", "Iowan Old Style", Georgia, "Times New Roman", serif;
   --radius: 18px;
   --tabbar: calc(64px + env(safe-area-inset-bottom));
@@ -88,7 +95,7 @@ button:focus-visible { outline: 1.5px solid var(--accent); outline-offset: 2px; 
 
 /* ---------------------------------------------------------------- TODAY: the clock */
 #tab-today { gap: 12px; padding-top: calc(env(safe-area-inset-top) + 10px); }
-.clockWrap { display: flex; justify-content: center; padding: 4px 0 0; }
+.clockWrap { position: relative; display: flex; justify-content: center; padding: 4px 0 0; }
 .dial { width: min(80vw, 318px); height: auto; aspect-ratio: 1; display: block; overflow: visible; }
 .dial .bezel { fill: #0a0b0d; stroke: #262a2f; stroke-width: .7; }
 .dial .faceIn { stop-color: #171a1e; }
@@ -150,13 +157,14 @@ button:focus-visible { outline: 1.5px solid var(--accent); outline-offset: 2px; 
 .wxCard.empty .wxTemp { display: none; }
 .wxCard.stale .wxTemp, .wxCard.stale .wxText { color: var(--muted); }
 
-/* the morning reading: the quote set like a line from an old book; the story opens on a tap */
+/* the morning reading: the quote is the thing to read, so it is set to be easy, not fancy: upright
+   Bitter, big, loose leading, a short measure, ivory on black. The story opens on a tap. */
 .readCard { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 13px 16px 10px; display: flex; flex-direction: column; gap: 8px; }
-.readQuote { margin: 6px 0 0; position: relative; padding-left: 20px; font: italic 400 20px/1.45 var(--serif); color: var(--text); text-wrap: pretty; }
-.readQuote::before { content: '\201C'; position: absolute; left: -2px; top: -6px; font: 400 40px/1 var(--serif); color: var(--faint); }
+.readQuote { margin: 6px 0 0; position: relative; padding-left: 18px; max-width: 34ch; font: 400 21px/1.5 var(--read); letter-spacing: .005em; color: var(--text); text-wrap: pretty; hyphens: none; }
+.readQuote::before { content: '\201C'; position: absolute; left: 0; top: 0; font: 400 21px/1.5 var(--read); color: var(--faint); }
 .readWho { font: 500 11.5px/1.4 var(--mono); letter-spacing: .05em; color: var(--muted); padding-left: 20px; }
 .readPractice { font: 300 26px/1.15 var(--display); letter-spacing: -.3px; margin-top: 4px; }
-.readCard.practice .readQuote { font: 400 17px/1.5 var(--ui); padding-left: 0; }
+.readCard.practice .readQuote { font: 400 19px/1.55 var(--read); padding-left: 0; }
 .readCard.practice .readQuote::before { content: none; }
 .readCard.practice .readWho { padding-left: 0; }
 .readMore { border-top: 1px solid var(--line); margin-top: 4px; }
@@ -428,3 +436,77 @@ body.preview .previewTag { display: block; position: fixed; top: calc(env(safe-a
 .dialSet { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
 .dialSet .seg { grid-column: 1 / -1; }
 .dialSet .big, .dialSet .ghost { margin: 0; }
+
+/* typed alarm (1.21) */
+.typedField { margin-top: 12px; }
+.typedField input { font-size: 17px; }
+#setSheet .typedNote { color: var(--text); min-height: 0; margin-top: 6px; }
+#setSheet .typedNote.bad { color: var(--warn); }
+.icsPreview { margin-top: 12px; display: flex; flex-direction: column; gap: 10px; }
+.icsRow { display: flex; padding: 11px 14px 11px 16px; border-top: 1px solid var(--line); }
+.icsRow:first-child { border-top: 0; }
+.icsRow .className { font-size: 17px; }
+#setSheet.typedOn #newDays, #setSheet.typedOn #addWeek, #setSheet.typedOn #setNote { display: none; }
+/* walk 30 steps (1.21) */
+.stepCount { font: 200 26vw var(--display); color: var(--text); font-variant-numeric: tabular-nums; line-height: 1; margin: 18px 0 8px; }
+.stepCount.bump { animation: bump 0.35s ease-out; }
+.walkCoach { font-size: 18px; color: var(--text); }
+.walkNoSensor { margin: 12px 0; color: var(--warn); }
+/* amber night screen (1.21): the lume, the alarm hand and the class glow warm amber instead of lime */
+#armed { transition: background-color 1s linear; }
+#armed.amber .dial.night .lume { stroke: #6b4213; }
+#armed.amber .dial.night .sleepArc { stroke: #4a2c0c; }
+#armed.amber .dial.night .alarmMark, #armed.amber .dial.night .alarmHand path, #armed.amber .dial.night .pin { fill: #6b4213; }
+#armed.amber .dial.night .alarmHand line { stroke: #3a230a; }
+#armed.amber .dial.night .brandSub { fill: #3a230a; }
+#armed.amber .armedClass { color: #7a4a14; }
+/* sleep-cycle hint (1.21) */
+.sleepHint { font: 500 12px/1.4 var(--mono); letter-spacing: .04em; color: var(--muted); margin: 8px 0 0; }
+/* optional sunrise scene times (1.21) */
+.sceneBox { margin-top: 10px; }
+.sceneBox summary { cursor: pointer; font-size: 14px; color: var(--muted); padding: 6px 0; }
+.sceneBox .note { margin: 6px 0; }
+
+/* setting an alarm on the dial: the hands glide to it, lime liquid follows your finger (liquid.js;
+   "difference" cuts the numbers and hands out of it in dark), and a small clock sits in the corner */
+.dialBox { position: relative; isolation: isolate; }
+.liquid { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; mix-blend-mode: difference; }
+.dial .secondHand { transition: opacity .25s; }
+.dial.setting .secondHand { opacity: 0; }
+.miniClock { position: absolute; left: 0; top: 0; z-index: 2; width: 60px; min-height: 44px; padding: 0; background: transparent; display: flex; flex-direction: column; align-items: center; gap: 3px; -webkit-tap-highlight-color: transparent; }
+.mini { width: 54px; height: 54px; display: block; }
+.mini .bezel { fill: #0a0b0d; stroke: #30353b; stroke-width: 5; }
+.mini .miniTick { stroke: #8f939a; stroke-width: 5; stroke-linecap: round; }
+.mini .miniHand { stroke: #ebe6da; stroke-linecap: round; }
+.mini .hourHand { stroke-width: 13; }
+.mini .minuteHand { stroke-width: 9; }
+.mini .cap { fill: #ebe6da; }
+.miniClock.alarm .miniHand, .miniClock.alarm .cap { stroke: var(--accent); fill: var(--accent); }
+.miniLabel { font: 500 11px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+/* ---------------------------------------------------------------- YOU'RE UP (1.21 polish)
+   Same order as before; the change is space and hierarchy. Black space separates the parts here, so
+   the boxes and grey fills go. Three levels of type: the headline (thin display, large), the quote
+   (Bitter, the thing to read), and everything else small and quiet in muted ink. */
+#done { gap: 0; padding-left: 24px; padding-right: 24px; }
+#done .card, #done .readCard { background: transparent; border: 0; border-radius: 0; padding: 0; gap: 12px; }
+#done .doneCheck { width: 52px; height: 52px; margin-top: 28px; }
+#done .doneTitle { font: 200 54px/1 var(--display); letter-spacing: -1.4px; margin: 22px 0 0; }
+#done .badge { margin-top: 16px; }
+#done .doneInfo { margin-top: 10px; font-size: 15px; color: var(--muted); }
+#done .doneWx { margin-top: 56px; }
+#done .readCard { margin-top: 56px; }
+#done .readCard .readQuote { font-size: 24px; line-height: 1.5; max-width: 30ch; margin-top: 10px; }
+#done .readCard .readQuote::before { font-size: 24px; }
+#done .readCard .readWho { margin-top: 6px; }
+#done .readMore { border-top: 0; margin-top: 8px; }
+#done .readCard + .card { margin-top: 56px; }
+#done .classItem { border-top-color: #17191c; padding: 10px 0; }
+#done .weekRing { margin-top: 48px; gap: 18px; }
+#done .weekRing svg { width: 72px; height: 72px; flex-basis: 72px; }
+#done .weekRingText { font-size: 15px; font-weight: 500; }
+#done .streak { margin-top: 28px; font-size: 15px; font-weight: 500; color: var(--muted); }
+#done #ringAnyway { margin-top: 40px; }
+#done #back { margin-top: 56px; }
+/* the badge is a fact, not a button: ivory text in a hairline, no fill (lime stays for the main action) */
+.badge { background: transparent; color: var(--text); border: 1px solid var(--line2); }
+.badge.miss { color: var(--muted); }

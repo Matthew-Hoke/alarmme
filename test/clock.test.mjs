@@ -1,6 +1,6 @@
 // Run: node test/clock.test.mjs
 // The clock face's geometry: hand angles, where the alarm hand points, and the sleep arc.
-import { polar, handAngles, hourAngle, arcPath, sleepArc, pointAngle, dialMinutes, nearestHalf, soonestHalf } from '../clock.js';
+import { polar, handAngles, hourAngle, arcPath, sleepArc, pointAngle, dialMinutes, nearestHalf, soonestHalf, timeAngles, glide } from '../clock.js';
 import { suite } from './lib/t.mjs';
 
 const { check, ok, done } = suite('clock');
@@ -36,5 +36,10 @@ check('dragging past 12 flips AM and PM', [nearestHalf(10, 710), nearestHalf(710
 check('first touch at 9 PM: 7 means 7 AM, 10 means 10 PM', [soonestHalf(420, 21 * 60), soonestHalf(600, 21 * 60)], [420, 1320]);
 check('first touch at noon: 7 means 7 PM', soonestHalf(420, 12 * 60), 1140);
 check('touching the time it is now means 12 hours on', soonestHalf(180, 180), 900);
+
+// the hands glide to the alarm you're setting
+check('7:30 AM and 7:30 PM put the hands in the same place', [timeAngles(450), timeAngles(1170)], [{ h: 225, m: 180 }, { h: 225, m: 180 }]);
+check('a hand glides part of the way, the short way round', [glide(350, 10, 0.5), glide(10, 350, 0.5), glide(90, 180, 0.5)], [0, 0, 135]);
+check('k = 1 arrives; a hair away snaps', [glide(40, 200, 1), glide(199.98, 200, 0.1)], [200, 200]);
 
 done();

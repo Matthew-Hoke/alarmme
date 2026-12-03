@@ -10,7 +10,9 @@ resetting. There is **no snooze**: it rings, louder and louder, until you pass a
 ## How it works
 
 - **Classes**: the first and last day of the semester, breaks (no alarms), and your classes
-  (name, days, start time, room). Tap **+ Add a class**; tap a class to edit it.
+  (name, days, start time, room). Tap **+ Add a class**; tap a class to edit it. Or **Import from a
+  calendar file (.ics)**: export your class schedule from your school portal or calendar app, pick
+  the file, check the list and add it. The file is read on the phone; classes already there are skipped.
 - **Week**: "Wake up [1 h 30] before my first class" sets every day at once. Each day shows **AUTO**
   (from its first class), **BY HAND** (a time you typed) or **OFF**.
 - **Today** is a clock: a classic watch dial (minute track, hour markers, a date window, a sweeping
@@ -21,7 +23,10 @@ resetting. There is **no snooze**: it rings, louder and louder, until you pass a
 - **Set an alarm**: tap the time to pick it; it's for today unless you pick another day (a time
   that's already gone today means tomorrow), and just that one day unless you switch on **Add to my
   week** (then that weekday's alarm, every week). A one-time alarm replaces that day's usual one;
-  remove it on the next-alarm card or in Week.
+  remove it on the next-alarm card or in Week. Or **type it** the way you'd say it: "fri 7am", "in 20
+  min", "45 min before my first class", "every weekday at 7" (works offline; the keyboard's mic works too).
+  For an alarm 3 to 12 hours away it also says whether that's near the end of a 90-minute sleep
+  cycle if you fall asleep soon, or which times would be (an estimate; a web page can't read sleep).
 - **Weather** (off until you pick a place): tap the weather card, then **Use my location** or search
   for your town. Today shows it now and **at your alarm time** ("Take an umbrella"), the alarm and done
   screens show it, and the good-morning voice says it. It comes from
@@ -47,8 +52,11 @@ resetting. There is **no snooze**: it rings, louder and louder, until you pass a
   download a *Premium* or *Enhanced* voice on the iPhone (Settings › Accessibility › Spoken Content ›
   Voices › English) and pick it there.
 - **Turning it off**: tap *I'm up*, then type a short check ("I am up for Calc II", small typos are
-  fine) or do the camera check (stand up, 3 hops). An emergency stop (hold 5 s) is always there and
-  doesn't count toward the streak.
+  fine), do the camera check (stand up, 3 hops) or **walk 30 steps** holding the phone (the motion
+  sensor counts them; iPhone asks once; shaking doesn't count; it goes quiet while you keep walking).
+  An emergency stop (hold 5 s) is always there and doesn't count toward the streak.
+- **Good morning**: once it's off, the voice reads the morning reading, then the time, the weather,
+  every class today with its room and your streak.
 - **First-alarm streak**: alarm days in a row you were up within 6 minutes of the first alarm, before the
   backups. Weekends with no class and breaks don't break it.
 
@@ -75,6 +83,19 @@ Or tap **Lock in for tonight** in Settings and leave alarmMe on screen, plugged 
 up (it rings at the media volume): it rings by itself. While it waits, nothing plays as media, so the
 lock screen doesn't show a music player.
 
+### Keep alarmMe open: gentle wake-up and the amber night screen
+
+With **Lock in for tonight** (Settings), alarmMe stays on screen and rings by itself. For the last
+3, 5 or 10 minutes before the alarm (Settings; 5 by default, or off) a **gentle wake-up** plays: soft
+sounds fade in, the screen turns from night to sunrise, and the phone taps faster. Then the alarm
+rings as usual. The night screen glows **amber** instead of lime (less blue light; switch it off in
+Settings). This only works while alarmMe is open: iPhone won't play sound from a locked page.
+
+### Smart lights (optional)
+
+The lock-screen setup lists times for a Home-app automation 15 minutes before each Clock alarm, so
+smart lights can rise before you do. It isn't one of the four steps.
+
 ## Files
 
 | File | What it does |
@@ -86,11 +107,18 @@ lock screen doesn't show a music player.
 | `clock.js` | The clock face: hands, the alarm hand, the sleep arc |
 | `weather.js` | The forecast from Open-Meteo: places, reading it, the weather at alarm time, advice |
 | `quotes.js` | The morning reading: the quotes, their sources and stories, one a day |
+| `nlp.js` | Typed alarms: "fri 7am", "in 20 min", "45 min before my first class" |
+| `ics.js` | Classes from a calendar file (.ics) |
+| `steps.js` | The walk check: steps from the motion sensor |
+| `dawn.js` | The gentle wake-up: sounds, sunrise colours, taps |
+| `radial.js` | Sleep-cycle estimates |
+| `briefing.js` | What the voice says once you're up |
 | `song.js`, `sounds.js`, `vocals.js` | The alarm song: its notes and words, the music and the AI singer (a vocoder) |
 | `tools/make-vocals.mjs` | Makes `vocals.js`: says each sung word with Windows' built-in voice and keeps only its sound fingerprint |
+| `fonts/bitter-latin.woff` | Bitter, the font for the morning reading (SIL Open Font License, `fonts/Bitter-OFL.txt`), cut down to Latin letters |
 | `sw.js` | Offline copy of every app file |
 
 No build step and no dependencies. Tests: `for t in test/*.mjs; do node $t; done` (logic) and
 `node test/e2e/flow.mjs` (the whole app in headless Microsoft Edge, including the lock-screen setup,
-offline use, the wake link and the weather, with Open-Meteo answered locally so the tests never go
+offline use, the wake link, the weather, typed alarms, calendar import, the walk check and the gentle wake-up, with Open-Meteo answered locally so the tests never go
 online). `node test/e2e/shots.mjs` saves iPhone-size screenshots.

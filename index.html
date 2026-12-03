@@ -27,7 +27,14 @@
       <span class="dot" aria-hidden="true"></span><span id="lockChipText">Lock-screen alarm: set up</span><span class="chev" aria-hidden="true">›</span>
     </button>
     <div class="clockWrap">
-      <svg id="dial" class="dial" role="img" aria-label="Clock"></svg>
+      <button id="miniClock" type="button" class="miniClock" aria-pressed="false">
+        <svg id="mini" class="mini" aria-hidden="true"></svg>
+        <span id="miniLabel" class="miniLabel">Now</span>
+      </button>
+      <div class="dialBox">
+        <svg id="dial" class="dial" role="img" aria-label="Clock"></svg>
+        <canvas id="liquid" class="liquid" aria-hidden="true"></canvas>
+      </div>
     </div>
     <div class="readout" aria-hidden="true">
       <div class="digital"><span id="nowTime">--:--</span><span id="nowAp" class="ap"></span></div>
@@ -38,6 +45,7 @@
       <div class="cardHead"><span id="nextLabel" class="lbl">Next alarm</span><span id="nextIn" class="lbl lime"></span></div>
       <div class="nextMain"><span id="nextTime" class="nextTime">--:--</span><span id="nextDay" class="nextDay"></span></div>
       <div class="nextSub"><span id="nextInfo"></span> <button id="nextRemove" type="button" class="linkBtn hidden">Remove</button></div>
+      <p id="sleepHint" class="sleepHint hidden"></p>
       <div id="dialSet" class="dialSet hidden">
         <div id="dialAp" class="seg" role="group" aria-label="Morning or afternoon"><button type="button" data-v="am">AM</button><button type="button" data-v="pm">PM</button></div>
         <button id="dialCancel" type="button" class="ghost small">Cancel</button>
@@ -116,6 +124,16 @@
       <div id="classRows" class="rows classRows"></div>
       <p id="noClasses" class="empty">No classes yet.</p>
       <button id="addClass" type="button" class="big">+ Add a class</button>
+      <button id="importIcs" type="button" class="ghost small">Import from a calendar file (.ics)</button>
+      <input id="icsFile" type="file" accept=".ics,text/calendar" class="hidden" aria-hidden="true" tabindex="-1">
+      <div id="icsPreview" class="icsPreview hidden" aria-live="polite">
+        <p id="icsNote" class="note"></p>
+        <div id="icsRows" class="rows"></div>
+        <div class="row">
+          <button id="icsAdd" type="button" class="big hidden">Add classes</button>
+          <button id="icsCancel" type="button" class="ghost small">Cancel</button>
+        </div>
+      </div>
     </section>
     <section class="card">
       <h2>Breaks <em>no alarms</em></h2>
@@ -134,7 +152,7 @@
     <section class="card lockCard">
       <h2>Lock-screen alarm</h2>
       <div id="lockStatus" class="lockStatus" data-state="setup"><span class="dot" aria-hidden="true"></span><span id="lockStatusText"></span></div>
-      <p class="note">iPhone only lets its own Clock app ring while the phone is locked. Clock rings, and when you stop it a Shortcut opens alarmMe, which won't go quiet until you pass the check. Four steps, once a semester.</p>
+      <p class="note">A locked iPhone only lets Clock ring. Stopping it opens alarmMe, which rings until you pass the check. Four steps, once a semester.</p>
       <button id="openLock" type="button" class="big">Set up</button>
     </section>
     <label class="field">Your name (optional, said in the morning)
@@ -168,6 +186,7 @@
       <div id="stopWith" class="seg">
         <button type="button" data-v="type">Type check</button>
         <button type="button" data-v="hops">Camera + 3 hops</button>
+        <button type="button" data-v="walk">Walk 30 steps</button>
       </div>
       <p id="stopNote" class="note"></p>
       <div id="poseStatus" class="status hidden">Hop checker: loading…</div>
@@ -185,6 +204,9 @@
     <section class="card">
       <h2>Or keep alarmMe open</h2>
       <p class="note">Plug the phone in, turn the volume up with the side buttons, and tap below. Leave alarmMe on screen: it rings by itself at the next alarm, with no Shortcut needed.</p>
+      <div class="field">Gentle wake-up before the alarm<div id="dawnPick" class="seg" role="group" aria-label="Gentle wake-up"></div></div>
+      <button id="amberNight" type="button" class="weekToggle" aria-pressed="true"><span class="switch" aria-hidden="true"></span><span>Amber night screen (less blue light)</span></button>
+      <p id="dawnNote" class="note"></p>
       <button id="arm" type="button" class="ghost">Lock in for tonight</button>
     </section>
     <button id="wipe" class="hold wipe"><span class="fill"></span><span class="label">Hold 3 seconds to delete all alarmMe data</span></button>
@@ -210,11 +232,17 @@
       <span class="editTime" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4"/></svg></span>
       <input id="newTime" type="time" value="07:00" aria-label="Alarm time">
     </label>
+    <label class="field typedField">Or type it
+      <input id="typedAlarm" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" maxlength="80"
+        placeholder="fri 7am · in 20 min · 45 min before my first class">
+    </label>
+    <p id="typedNote" class="note typedNote hidden" aria-live="polite"></p>
     <div id="newDays" class="dayChips" role="group" aria-label="Which day"></div>
     <button id="addWeek" type="button" class="weekToggle" aria-pressed="false">
       <span class="switch" aria-hidden="true"></span><span id="addWeekText">Add to my week</span>
     </button>
     <p id="setNote" class="note"></p>
+    <p id="setSleep" class="sleepHint hidden"></p>
     <button id="setAlarm" type="button" class="big">Set alarm</button>
   </div>
 </div>
@@ -275,19 +303,24 @@
         <span class="stepDot" aria-hidden="true"></span>
         <div class="stepBody">
           <h3>Make these Clock alarms</h3>
-          <p class="note">In <b>Clock</b>: tap <b>+</b>, set the time, set <b>Repeat</b> to the days shown, turn <b>Snooze</b> off. Make the backups too. Then <b>Settings › Sounds &amp; Haptics</b>: volume all the way up.</p>
+          <p class="note">In <b>Clock</b>, one alarm per time, <b>Repeat</b> on those days, <b>Snooze</b> off. Add the backups. Ringer volume up.</p>
           <ul id="clockList" class="clockList"></ul>
-          <p id="clockChanged" class="note warnNote hidden">Your alarm times changed since you made these. Update them in Clock.</p>
+          <p id="clockChanged" class="note warnNote hidden">Times changed. Update them in Clock.</p>
           <button id="clockDone" type="button" class="ghost small stepBtn">I made them</button>
+          <details id="sceneBox" class="sceneBox">
+            <summary>Smart lights (optional)</summary>
+            <p class="note"><b>Home › Automation › A Time of Day</b>: lights warm and bright at these times.</p>
+            <ul id="sceneList" class="clockList"></ul>
+          </details>
         </div>
       </li>
       <li id="stepShortcut" class="lockStep">
         <span class="stepDot" aria-hidden="true"></span>
         <div class="stepBody">
           <h3>Add the Shortcut</h3>
-          <p class="note"><b>Shortcuts › Automation › + › Alarm › Is Stopped › Any › Run Immediately</b>. Add <b>Set Volume</b> (100%), then <b>Open URLs</b> with your link:</p>
+          <p class="note"><b>Shortcuts › Automation › Alarm › Is Stopped › Run Immediately</b>. Add <b>Set Volume</b> 100%, then <b>Open URLs</b> with this link:</p>
           <div class="copyRow"><input id="wakeLink" readonly aria-label="Your alarmMe link"><button id="copyLink" type="button" class="copy">Copy</button></div>
-          <p id="linkStale" class="note warnNote hidden">You changed your schedule or settings after copying this link. Copy it again and paste it into the Shortcut's Open URLs.</p>
+          <p id="linkStale" class="note warnNote hidden">Your schedule changed. Copy the link again into the Shortcut.</p>
           <button id="shortcutDone" type="button" class="ghost small stepBtn">I added it</button>
         </div>
       </li>
@@ -295,12 +328,12 @@
         <span class="stepDot" aria-hidden="true"></span>
         <div class="stepBody">
           <h3>Test it</h3>
-          <p class="note">Set a Clock alarm for 1 minute from now, lock the phone, and stop the alarm when it rings. alarmMe opens: tap once and pass the check. This step ticks itself.</p>
+          <p class="note">Set a Clock alarm a minute out, lock the phone, stop it when it rings, pass the check. This ticks itself.</p>
           <p id="stepTestText" class="status"></p>
         </div>
       </li>
     </ol>
-    <p id="standaloneNote" class="note warnNote hidden">You're in the Home Screen copy of alarmMe. Morning alarms open in Safari, which keeps its own copy: the test result and your streak show up there. Your link keeps your schedule the same in both.</p>
+    <p id="standaloneNote" class="note warnNote hidden">This is the Home Screen copy. Alarms open in Safari, which shows the test and your streak.</p>
   </div>
 </div>
 
@@ -358,6 +391,18 @@
     <div class="typeHint">The alarm goes quiet while you type. Stop typing and it comes back.</div>
   </div>
   <button id="sosType" class="hold sos"><span class="fill"></span><span class="label">Emergency stop: hold 5 seconds</span></button>
+</main>
+
+<main id="walk" class="screen hidden">
+  <div class="typeBox walkBox">
+    <div class="kicker lime">Wake-up check</div>
+    <h1 class="typeAsk">Walk to turn it off</h1>
+    <div id="stepCount" class="stepCount" aria-live="polite">0/30</div>
+    <div id="walkCoach" class="walkCoach">Hold the phone and walk. It goes quiet while you keep walking.</div>
+    <p id="walkNoSensor" class="note walkNoSensor hidden"></p>
+    <button id="walkType" type="button" class="ghost small">No motion sensor? Type it instead</button>
+  </div>
+  <button id="sosWalk" class="hold sos"><span class="fill"></span><span class="label">Emergency stop: hold 5 seconds</span></button>
 </main>
 
 <main id="done" class="screen hidden">

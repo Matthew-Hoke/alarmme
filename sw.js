@@ -2,11 +2,12 @@
 // (from cdn.jsdelivr.net and storage.googleapis.com) so the hop check works offline.
 // Every file the app loads must be in FILES: test/offline.test.mjs checks that it is.
 // Change SHELL's version whenever FILES or any app file changes, so phones fetch the new copy.
-const SHELL = 'alarmme-shell-v10';
+const SHELL = 'alarmme-shell-v13';
 const CDN = 'alarmme-cdn-v1';
 const FILES = ['./', 'index.html', 'style.css', 'motion.css', 'manifest.webmanifest',
-  'app.js', 'semester.js', 'link.js', 'why.js', 'hop.js', 'sounds.js', 'song.js', 'vocals.js', 'clock.js', 'weather.js', 'quotes.js',
-  'icons/icon.svg', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
+  'app.js', 'semester.js', 'link.js', 'why.js', 'hop.js', 'sounds.js', 'song.js', 'vocals.js', 'clock.js', 'liquid.js', 'weather.js', 'quotes.js',
+  'nlp.js', 'ics.js', 'steps.js', 'dawn.js', 'radial.js', 'briefing.js',
+  'fonts/bitter-latin.woff', 'icons/icon.svg', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 const CDN_HOSTS = ['cdn.jsdelivr.net', 'storage.googleapis.com'];
 // Same versions as app.js. Fetched at install so the hop check also works after a reopen with no internet.
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';

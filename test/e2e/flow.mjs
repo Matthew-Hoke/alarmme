@@ -17,6 +17,7 @@ import { suite } from '../lib/t.mjs';
 
 const { check, ok, done } = suite('flow');
 const HERE = dirname(fileURLToPath(import.meta.url));
+const SHELL = /const SHELL = '([^']+)'/.exec(readFileSync(join(HERE, '..', '..', 'sw.js'), 'utf8'))[1]; // the offline cache's current name
 const PROFILE = join(HERE, '.edge-profile');
 const EDGE = ['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Microsoft/Edge/Application/msedge.exe'].find((p) => existsSync(p));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -67,7 +68,7 @@ try {
   });
   await page.send('Runtime.enable'); await page.send('Log.enable'); await page.send('Page.enable');
   const asked = await fakeWeather(page); // every Open-Meteo address the app asked for
-  await browser.send('Browser.grantPermissions', { origin: BASE.slice(0, -1), permissions: ['geolocation'] });
+  await browser.send('Browser.grantPermissions', { origin: BASE.slice(0, -1), permissions: ['geolocation', 'sensors'] }); // sensors: the walk check (a script's click isn't a tap)
   await page.send('Emulation.setGeolocationOverride', { latitude: 39.78, longitude: -89.66, accuracy: 30 });
 
   const js = async (expr) => {
@@ -184,6 +185,20 @@ try {
   await click('#classSheet .sheetClose');
   ok('Cancel closes the sheet', !(await sheetOpen('classSheet')));
   check('Cancel added nothing', await js(`document.querySelectorAll('#classRows .classRow').length`), 2);
+  // 1.21: import classes from a calendar file (.ics). Calc II is already here, so only Art History is new.
+  const ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'BEGIN:VEVENT', 'SUMMARY:Calc II', 'DTSTART:20270111T090000', 'RRULE:FREQ=WEEKLY;BYDAY=MO,WE', 'END:VEVENT',
+    'BEGIN:VEVENT', 'SUMMARY:Art History', 'LOCATION:Hall 3', 'DTSTART:20270112T130000', 'RRULE:FREQ=WEEKLY;BYDAY=TU,TH', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
+  await js(`(() => { const dt = new DataTransfer(); dt.items.add(new File([${JSON.stringify(ics)}], 'classes.ics', { type: 'text/calendar' }));
+    const inp = document.getElementById('icsFile'); inp.files = dt.files; inp.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await until(visible('icsPreview'), 3000, 'the calendar import preview');
+  ok('the calendar file is read on the phone: 1 new class, the duplicate skipped', (await text('icsNote')).startsWith('Found 1 class (1 already here, skipped)'), await text('icsNote'));
+  check('the preview shows it with its days, time and room', await js(`document.querySelector('#icsRows .daySub').textContent`), 'Tue, Thu · 1:00 PM · Hall 3');
+  await click('#icsAdd');
+  check('Add puts exactly one class in', await js(`document.querySelectorAll('#classRows .classRow').length`), 3);
+  ok('the preview closes', !(await js(visible('icsPreview'))));
+  await js(`[...document.querySelectorAll('#classRows .classRow')].find((b) => b.textContent.startsWith('Art History')).click()`);
+  await click('#classDelete');
+  check('(the imported class is taken off again for the rest of the test)', await js(`document.querySelectorAll('#classRows .classRow').length`), 2);
   await click('#classRows .classRow');
   check('tapping a class opens it for editing', await text('classFormTitle'), 'Edit class');
   await click('#classSheet .sheetClose');
@@ -230,12 +245,15 @@ try {
   check('two Clock alarms to make', clock.length, 2);
   ok('Clock list: 6:30 on the Biology day', /^6:30 AM/.test(clock[0]) && clock[0].includes(`AM${SHORT[bio]}Backups`), clock[0]);
   ok('Clock list: 8:00 on the other days, with backups', /^8:00 AM/.test(clock[1]) && clock[1].includes(`${othersText}Backups 8:05 AM and 8:10 AM`), clock[1]);
+  const scenes = await js(`[...document.querySelectorAll('#sceneList li')].map((l) => l.textContent)`);
+  ok('optional sunrise scene: 15 min before each Clock alarm', scenes.length === 2 && scenes[0].startsWith('6:15 AM') && scenes[0].endsWith('For the 6:30 AM alarm') && scenes[1].startsWith('7:45 AM'), scenes.join(' | '));
   const link = await js(`document.getElementById('wakeLink').value`);
   await click('#clockDone');
   await click('#copyLink');
   await click('#shortcutDone');
   ok('three steps ticked', await js(`['stepClasses','stepClock','stepShortcut'].every((id) => document.getElementById(id).classList.contains('done')) && !document.getElementById('stepTest').classList.contains('done')`));
   check('progress bar at 3 of 4', await js(`document.getElementById('lockBar').style.width`), '75%');
+  check('the scene times are not a setup step', await js(`document.querySelectorAll('#lockSheet .lockStep').length`), 4);
   await click('#lockSheet .sheetClose');
   check('status: 3 of 4', await text('lockStatusText'), 'Lock-screen alarm: set up (3 of 4)');
   ok('wake link points at this copy', link.startsWith(`${BASE}?wake=1&d=`) || link.startsWith(`${BASE}index.html?wake=1&d=`), link.slice(0, 80));
@@ -277,6 +295,7 @@ try {
   ok('picking a time keeps the time field open', fieldKept);
   check('the big time follows the wheel', shownLive, soonText);
   ok('it says when it will ring', /^Rings (today|tomorrow) at |has passed today/.test(await text('setNote')), await text('setNote'));
+  ok('a 30-minute nap gets no sleep-cycle note', !(await js(visible('setSleep'))), await text('setSleep'));
   await click('#setAlarm');
   ok('the sheet closes when it\'s set', !(await sheetOpen('setSheet')));
   ok('Set: confirmed on Today', (await text('setDone')).startsWith('✓ Set:'), await text('setDone'));
@@ -298,6 +317,33 @@ try {
   await click('#setAlarm');
   await tabTo('week');
   check('added to the week: that day is 6:45 by hand', [await weekInput(row(chipDow)), (await js(`document.querySelectorAll('#weekRows .daySub')[${row(chipDow)}].textContent`)).includes('BY HAND')], ['06:45', true]);
+  await click('#resetWeek');
+  await tabTo('today');
+
+  // 1.21: typed alarms in the same sheet
+  await click('#openSet');
+  await type('typedAlarm', 'in 6 hours');
+  ok('6 hours out: where it falls in your sleep cycles (an estimate)', (await js(visible('setSleep'))) && /sleep cycles|Lighter sleep around/.test(await text('setSleep')), await text('setSleep'));
+  ok('the wheel\'s day and note step aside for what was typed', !(await js(`document.getElementById('setNote').offsetParent`)) && !(await js(`document.getElementById('newDays').offsetParent`)));
+  await type('typedAlarm', 'fri 7am');
+  ok('typing "fri 7am" is understood', (await text('typedNote')).startsWith('✓ Friday') && (await text('typedNote')).includes('7:00 AM'), await text('typedNote'));
+  check('the button says what it will do', await text('setAlarm'), 'Set this alarm');
+  await click('#setAlarm');
+  ok('it becomes a one-time Friday 7:00 alarm', !(await sheetOpen('setSheet')) && (await js(`JSON.parse(localStorage.getItem('alarmme.v1')).once.some((o) => new Date(o.day + 'T12:00').getDay() === 5 && o.time === '07:00')`)), await text('setDone'));
+  await tabTo('week');
+  check('Week lists it', await js(`document.querySelectorAll('#oneOffRows .oneOffRow').length`), 1);
+  await click('#oneOffRows .chipDel');
+  await tabTo('today');
+  await click('#openSet');
+  await type('typedAlarm', 'nonsense');
+  ok('nonsense: says what to fix', await js(`document.getElementById('typedNote').classList.contains('bad')`) && (await text('typedNote')).startsWith('Add a time'), await text('typedNote'));
+  await click('#setAlarm');
+  ok('and sets nothing', (await sheetOpen('setSheet')) && (await js(`JSON.parse(localStorage.getItem('alarmme.v1')).once.length`)) === 0);
+  await type('typedAlarm', 'every saturday at 9');
+  ok('"every saturday at 9" is a weekly alarm', (await text('typedNote')).startsWith('✓ Sat at 9:00 AM, every week'), await text('typedNote'));
+  await click('#setAlarm');
+  await tabTo('week');
+  check('Saturday is 9:00 by hand', [await weekInput(row(6)), (await js(`document.querySelectorAll('#weekRows .daySub')[${row(6)}].textContent`)).includes('BY HAND')], ['09:00', true]);
   await click('#resetWeek');
   await tabTo('today');
 
@@ -341,6 +387,7 @@ try {
   const said = await js(`window.__said`);
   ok('once it turns off, the voice reads the quote first', said[0].startsWith(await js(`document.querySelector('#doneRead .readQuote').textContent.replace(/[…"]/g, '').trim().slice(0, 30)`)) && /(Thors|Edward Elric)\.$/.test(said[0]), said[0]);
   ok('then says good morning', said[1].startsWith('Good morning, Alex. It\'s ') && said.length === 2, said.slice(1).join(' | '));
+  ok('a fuller briefing: the weather and every class today with its room', /\d+ degrees/.test(said[1]) && /One class today: Calc II at 9:00 AM in Math 204\./.test(said[1]), said[1]);
   await click('#back');
   check('the test shows in Recent alarms', await js(`document.querySelector('#recentList .recentRow .tag').textContent`), 'Test');
   await tabTo('settings');
@@ -364,17 +411,34 @@ try {
   ok('the clock face has its 12 numbers', (await js(`[...document.querySelectorAll('#dial .num')].map((n) => n.textContent).join(' ')`)) === '1 2 3 4 5 6 7 8 9 10 11 12');
   ok('dragging the rim drafts an alarm about 20 minutes out', (await text('nextLabel')) === 'New alarm' && /^in (1[5-9]|2[0-5]) min/.test(await text('nextIn')) && (await js(visible('dialSet'))) === true, `${await text('nextLabel')} ${await text('nextTime')} ${await text('nextIn')}`);
   ok('in 5-minute steps', /:\d[05]/.test(await text('nextTime')), await text('nextTime'));
+  ok('a 20-minute draft gets no sleep-cycle note either', !(await js(visible('sleepHint'))), await text('sleepHint'));
   const draftTime = await text('nextTime');
+  // the big hands glide to the alarm, the liquid pours, and the small clock keeps the time now
+  const hourAt = `Number(/rotate\\(([\\d.]+)/.exec(document.querySelector('#dial .hourHand').getAttribute('transform'))[1])`;
+  const miniAt = `Number(/rotate\\(([\\d.]+)/.exec(document.querySelector('#mini .hourHand').getAttribute('transform'))[1])`;
+  const dm = /(\d+):(\d+)/.exec(draftTime), draftAngle = ((Number(dm[1]) % 12) + Number(dm[2]) / 60) * 30;
+  const nowAngle = () => { const d = new Date(); return ((d.getHours() % 12) + d.getMinutes() / 60) * 30; };
+  const off = (a, b) => { const d = Math.abs(a - b) % 360; return Math.min(d, 360 - d); };
+  await sleep(900);
+  ok('the big hour hand glides to the alarm you are setting', off(await js(hourAt), draftAngle) < 0.6, `${await js(hourAt)} vs ${draftAngle}`);
+  ok('the small clock keeps the time now', off(await js(miniAt), nowAngle()) < 0.6 && (await text('miniLabel')) === 'Now');
+  ok('the liquid is poured on the dial', (await js(`(() => { const c = document.getElementById('liquid'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 200) n++; return n; })()`)) > 300);
+  await click('#miniClock');
+  await sleep(900);
+  ok('tap the small clock to make it the main one: the big hands show now, the small one the alarm', off(await js(hourAt), nowAngle()) < 0.6 && off(await js(miniAt), draftAngle) < 0.6 && (await text('miniLabel')) === 'Alarm', `${await js(hourAt)} ${await js(miniAt)} ${await text('miniLabel')}`);
+  await click('#miniClock');
   await click('#dialAp [data-v="' + (/AM/.test(draftTime) ? 'pm' : 'am') + '"]');
   ok('the AM/PM switch moves it 12 hours', /^in 1[12] h/.test(await text('nextIn')), await text('nextIn'));
   await click('#dialAp [data-v="' + (/AM/.test(draftTime) ? 'am' : 'pm') + '"]');
   await click('#dialOk');
   ok('Set keeps it as a one-time alarm', (await text('nextTime')) === draftTime && (await text('nextInfo')) === 'One-time alarm' && (await js(visible('dialSet'))) === false, `${await text('nextTime')} ${await text('nextInfo')}`);
+  await sleep(1200);
+  ok('after Set the hands are back on the time now and the liquid has drained', off(await js(hourAt), nowAngle()) < 0.6 && (await js(`(() => { const c = document.getElementById('liquid'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 3; i < d.length; i += 4) if (d[i]) return false; return true; })()`)) === true, String(await js(hourAt)));
   await click('#nextRemove');
 
   // ---- 3. offline
   await js(`navigator.serviceWorker.ready.then(() => true)`);
-  await until(`caches.keys().then((k) => k.includes('alarmme-shell-v10'))`, 10000, 'the offline cache');
+  await until(`caches.keys().then((k) => k.includes('${SHELL}'))`, 10000, 'the offline cache');
   await new Promise((r) => server.close(r));
   server.closeAllConnections?.();
   errors.length = 0;
@@ -451,6 +515,59 @@ try {
   ok('Today offers it again', await js(`document.getElementById('wxCard').classList.contains('empty')`));
   ok('Open-Meteo only ever got a rough place, never a name, class or alarm', asked.length > 0 && asked.every((u) => u.startsWith('https://api.open-meteo.com/v1/forecast?latitude=') || u.startsWith('https://geocoding-api.open-meteo.com/v1/search?name='))
     && asked.every((u) => !/Alex|Calc|Biology|Math|wake|07:|08:/i.test(u.replace(/name=(Springfield|Nowhereville)/, ''))), asked.join(' '));
+
+  // ---- 1.21: gentle wake-up, the amber night screen, and walking it off
+  await tabTo('settings');
+  check('gentle wake-up: Off, 3, 5 or 10 min, 5 by default', [await js(`[...document.querySelectorAll('#dawnPick button')].map((b) => b.textContent).join(',')`), await js(`document.querySelector('#dawnPick .on').textContent`)], ['Off,3 min,5 min,10 min', '5 min']);
+  check('amber night screen: on by default', await js(`document.getElementById('amberNight').getAttribute('aria-pressed')`), 'true');
+  await click('#dawnPick [data-v="3"]');
+  await click('#stopWith [data-v="walk"]');
+  ok('Walk 30 steps is a way to turn it off', (await text('stopNote')).startsWith('Walk 30 steps'), await text('stopNote'));
+  await tabTo('today');
+  await click('#openSet');
+  await type('typedAlarm', 'in 2 min');
+  await click('#setAlarm');
+  await tabTo('settings');
+  await click('#arm');
+  await until(visible('armed'), 3000, 'the night screen');
+  ok('the night screen is amber', await js(`document.getElementById('armed').classList.contains('amber')`));
+  await until(`!!document.body.dataset.dawn`, 5000, 'the gentle wake-up');
+  const red = (c) => parseInt(c.slice(1, 3), 16), c1 = await js(`document.body.dataset.dawn`);
+  ok('inside the last 3 minutes the sunrise starts', /^#[0-9a-f]{6}$/.test(c1) && c1 !== '#000000', c1);
+  await sleep(4000);
+  const c2 = await js(`document.body.dataset.dawn`);
+  ok('and warms as the alarm gets closer', red(c2) >= red(c1) && c2 !== c1, `${c1} -> ${c2}`);
+  ok('the night screen shows it', (await js(`getComputedStyle(document.getElementById('armed')).backgroundColor`)) !== 'rgb(0, 0, 0)');
+  await until(visible('ringing'), 130000, 'the alarm after the gentle wake-up');
+  ok('the alarm still rings after it', !(await js(`!!document.body.dataset.dawn`)) && (await js(`document.getElementById('armed').style.background`)) === '');
+  check('I\'m up says what comes next', await text('imup'), 'I\'m up. Start walking');
+  await click('#imup');
+  await until(visible('walk'), 3000, 'the walk check');
+  check('it counts to 30', await text('stepCount'), '0/30');
+  ok('typing instead is offered', await js(visible('walkType')));
+  await js(`(async () => { // 30 steps, a bump and a dip about 0.4 s apart, like a walk
+    const send = (m) => window.dispatchEvent(new DeviceMotionEvent('devicemotion', { accelerationIncludingGravity: { x: 0, y: m, z: 0 } }));
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    for (let i = 0; i < 5; i++) { send(9.81); await wait(40); }
+    for (let i = 0; i < 32 && document.getElementById('walk').classList.contains('hidden') === false; i++) { send(13.5); await wait(120); send(9.6); await wait(300); }
+  })()`);
+  await until(visible('done'), 5000, 'the done screen after walking');
+  ok('30 steps turn it off', /^Up/.test(await text('badge')), await text('badge'));
+  await click('#back');
+  // no motion sensor: it says so, and the type check is a tap away
+  await tabTo('settings');
+  await click('#test');
+  await until(visible('ringing'), 15000, 'the practice alarm');
+  await click('#imup');
+  await until(visible('walk'), 3000, 'the walk check');
+  await until(visible('walkNoSensor'), 5000, 'the no-sensor note');
+  ok('no motion: it says so', (await text('walkNoSensor')).startsWith('No motion sensor here.'), await text('walkNoSensor'));
+  await click('#walkType');
+  await until(visible('confirm'), 3000, 'the type check');
+  await type('typeInput', 'I am up for Calc II');
+  await until(visible('done'), 3000, 'the done screen');
+  ok('typing turns it off instead', true);
+  ok('no script errors in the 1.21 features', !errors.length, errors.join(' | '));
 } catch (e) {
   ok('browser test ran to the end', false, e.message);
 } finally {

@@ -162,6 +162,16 @@ export function clockAlarms(sem, backups = [5, 10]) {
     .sort((a, b) => toMin(a.time) - toMin(b.time));
 }
 
+// The smart-home "Sunrise" scene times: `lead` minutes before each Clock alarm, on the same days
+// (a scene before a just-after-midnight alarm moves to the evening before).
+export function sceneTimes(alarms, lead = 15) {
+  return alarms.map((a) => {
+    const m = toMin(a.time) - lead;
+    return m >= 0 ? { time: fromMin(m), days: [...a.days], alarm: a.time }
+      : { time: fromMin(m + 1440), days: a.days.map((d) => (d + 6) % 7).sort((x, y) => x - y), alarm: a.time };
+  });
+}
+
 // "Mon, Wed, Fri", "Weekdays", "Every day", "Weekends".
 export function daysText(days) {
   const s = [...days].sort((a, b) => a - b).join(',');
